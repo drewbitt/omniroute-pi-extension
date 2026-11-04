@@ -244,3 +244,50 @@ it("respects endpoint and per-tool strict-sampling opt-outs", async () => {
     assert.equal(sent[0]?.function.strict, enabled ? false : undefined);
   }
 });
+
+it("leaves retained aliases at their fixed effort despite inherited base capabilities", async () => {
+  const base = {
+    id: "synced/reasoner",
+    capabilities: {
+      reasoning: true,
+      effort_tiers: ["none", "low", "high", "max", "ultra"],
+    },
+  };
+  const catalog = normalizeModels("omniroute", baseUrl, [
+    base,
+    { ...base, id: `${base.id}-none` },
+    { ...base, id: `${base.id}-max` },
+  ]);
+  const provider = createOmniRouteProvider();
+  for (const id of [`${base.id}-none`, `${base.id}-max`]) {
+    const target = catalog.find((entry) => entry.id === id);
+    assert(target);
+    for (const reasoning of [undefined, "max"] as const) {
+      const before = requests.length;
+      const result = await provider
+        .streamSimple(target, context(), {
+          apiKey: "fixture",
+          maxRetries: 0,
+          reasoning,
+        })
+        .result();
+      assert.equal(result.stopReason, "stop");
+      assert.equal(requests[before]?.model, id);
+      assert.equal(requests[before]?.reasoning_effort, undefined);
+    }
+    const before = requests.length;
+    await provider
+      .stream(target, context(), { apiKey: "fixture", maxRetries: 0 })
+      .result();
+    assert.equal(requests[before]?.reasoning_effort, undefined);
+    const direct = requests.length;
+    await provider
+      .stream(target, context(), {
+        apiKey: "fixture",
+        maxRetries: 0,
+        reasoningEffort: "max",
+      })
+      .result();
+    assert.equal(requests[direct]?.reasoning_effort, undefined);
+  }
+});

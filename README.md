@@ -11,7 +11,7 @@ Use models from an [OmniRoute](https://github.com/cheaper-inference/OmniRoute) g
 - Model list synced through Pi's provider lifecycle, so `/model`, Ctrl+P, and `pi --list-models` all see gateway models.
 - Estimated token costs on every turn, including advertised long-context rates. OpenCode Go, Muse Code, and other subscription routes stay at zero per-token cost.
 - Duplicate rows cleaned up before they reach the picker: effort-suffixed variants fold into their base models, and aliases of an existing row are dropped.
-- Reasoning effort follows what each model supports. Pi's `max` selects `ultra` when advertised; a separate native `-max` route stays available. Explicit empty tier lists add no adjustable levels; older catalogs without tier metadata keep compatibility defaults.
+- Reasoning effort follows what each model supports. Pi's `max` selects `ultra` when advertised; a separate native `-max` route stays available. Retained aliases keep their encoded effort. Explicit empty tier lists add no adjustable levels; older catalogs without tier metadata keep compatibility defaults.
 - Session affinity sent to the gateway as `x-session-id`, so sticky routing and prompt-cache affinity survive compaction instead of falling back to a hash of the first message.
 - Optional per-request gateway controls (memory/skills injection, prompt compression, response cache, strict tool schemas) that default to off and need no config file.
 - A failed sync keeps your current model list, and cached catalogs stay available offline for subagents.

@@ -19,7 +19,7 @@ No management, OpenCode, or VS Code endpoint is required. Listing is not treated
 - Model IDs are byte-for-byte catalog IDs. Bare combos are not prefixed or slugged.
 - Explicit embedding, image, video, audio, rerank, moderation, and music model types are omitted, as are explicit non-text output models.
 - For duplicate conversational IDs, the first row wins. Redundant effort aliases and exact provider mirrors are dropped only when the surviving base or parent can serve the same route.
-- Pi's `max` level sends `ultra` when the catalog advertises it. Separate `-max` and `-none` routes remain when the base cannot select those tiers. Explicit empty or unrecognized tier lists expose no adjustable levels; Pi clamps a requested level to `off`. Missing tier metadata retains the compatibility default.
+- Pi's `max` level sends `ultra` when the catalog advertises it. Separate `-max` and `-none` routes remain when the base cannot select those tiers. Proven retained aliases have fixed effort; neither stream API injects an effort that overrides the suffix. Explicit empty or unrecognized tier lists expose no adjustable levels; Pi clamps a requested level to `off`. Missing tier metadata retains the compatibility default.
 - Reasoning is enabled only by explicit `capabilities.reasoning`, `capabilities.thinking`, or a recognized adjustable `capabilities.effort_tiers` value; `none` alone fails closed.
 - Vision is enabled only by image input or explicit vision/attachment capability.
 - Positive reported limits are used. Missing limits use Pi's compatibility defaults of 128,000 context and 16,384 output, with output capped to context.

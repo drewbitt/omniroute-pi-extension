@@ -101,6 +101,21 @@ describe("gateway effort tiers", () => {
       assert.equal(clampThinkingLevel(model, "max"), "off");
     }
   });
+
+  it("keeps adjustable controls when a suffix has no advertised base alias", () => {
+    const capabilities = { reasoning: true, effort_tiers: ["low", "ultra"] };
+    const out = normalizeModels("omniroute", "http://x/v1", [
+      { ...row("vendor/model"), capabilities },
+      { ...row("vendor/model-max"), capabilities },
+      { ...row("orphan-none"), capabilities },
+    ]);
+    for (const id of ["vendor/model-max", "orphan-none"]) {
+      assert.equal(
+        out.find((model) => model.id === id)?.thinkingLevelMap?.max,
+        "ultra",
+      );
+    }
+  });
 });
 
 describe("long-context catalog pricing", () => {

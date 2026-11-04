@@ -21,3 +21,5 @@ The extension now recognizes `ultra`. Pi's highest UI level is `max`, so it send
 Redundant suffix aliases may be hidden only when the base model can send that exact effort. Surviving IDs are unchanged; the extension never synthesizes a base model. This supersedes the earlier prohibition on hiding suffix variants.
 
 Explicit empty or unrecognized tier arrays add no adjustable levels. Missing tier metadata retains the compatibility map established by live testing. An omitted list cannot reliably distinguish fixed reasoning from incomplete gateway metadata.
+
+Retained aliases expose no adjustable effort levels. Generic gateway aliases inherit base capabilities, but explicit client effort takes precedence over the suffix. Both stream paths therefore suppress unsupported effort values. This preserves the chosen alias without guessing from orphan suffix names.

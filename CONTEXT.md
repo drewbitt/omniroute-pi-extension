@@ -45,6 +45,6 @@ _Avoid_: treating missing zeroes as proof that a model or combo is free, or depe
 
 The extension targets Pi 1.5.x. The live gateway returned 5,309 catalog rows, including 43 explicit empty tier lists; 2,371 chat models survived normalization. It reported version 3.8.53 and no catalog validators, `ultra` tiers, or long-context price tiers. Upstream source supports the latter two, so fixtures cover their mappings. See [upgrade decisions](docs/research/pi-1.5-upgrade.md) for alternatives and validation.
 
-Pi max selects advertised ultra. Native `-max` and `-none` aliases remain when the base cannot send those values. Empty tier arrays expose no adjustable levels; missing arrays keep the previous compatibility defaults. Explicit empty arrays occur on this deployment, including reasoning models.
+Pi max selects advertised ultra. Native `-max` and `-none` aliases remain when the base cannot send those values. Their effort controls are disabled so inherited metadata cannot override the selected suffix. Empty tier arrays expose no adjustable levels; missing arrays keep the previous compatibility defaults. Explicit empty arrays occur on this deployment, including reasoning models.
 
 Live inference through `auto/best-fast` succeeded and the compression override was echoed correctly. The outgoing request carried `x-session-id`, but the deployment omitted the session response header. Three of four live checks passed; the echo assertion remains unchanged. This run does not establish server-side affinity behavior.

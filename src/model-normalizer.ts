@@ -58,21 +58,19 @@ const DEFAULT_EFFORT_MAP = {
 // via thinking levels. Drop a variant only when the base can send that tier.
 const EFFORT_SUFFIX = /^(.*?)-(none|minimal|low|medium|high|xhigh|max|ultra)$/;
 
-function dropRedundantEffortVariants(
-  rows: readonly OmniRouteModel[],
-): readonly OmniRouteModel[] {
-  const byId = new Map<string, OmniRouteModel>();
-  for (const row of rows) if (!byId.has(row.id)) byId.set(row.id, row);
-  return rows.filter((row) => {
-    const match = EFFORT_SUFFIX.exec(row.id);
-    if (!match) return true;
-    const base = byId.get(match[1]);
-    if (!base) return true;
-    // Only fold tiers the base can actually send. In particular, Pi max maps
-    // to ultra when available, so a distinct native -max route must survive.
-    const map = thinkingLevelMap(parseEfforts(base.capabilities?.effort_tiers));
-    return !Object.values(map).some((effort) => effort === match[2]);
-  });
+function effortAlias(
+  row: OmniRouteModel,
+  byId: ReadonlyMap<string, OmniRouteModel>,
+): { base: OmniRouteModel; effort: Effort } | undefined {
+  const match = EFFORT_SUFFIX.exec(row.id);
+  if (!match) return undefined;
+  const base = byId.get(match[1]);
+  const effort = match[2] as Effort;
+  return base &&
+    isConversational(base) &&
+    parseEfforts(base.capabilities?.effort_tiers).includes(effort)
+    ? { base, effort }
+    : undefined;
 }
 
 // Rows whose id repeats their declared parent's basename under a different
@@ -114,18 +112,30 @@ export function normalizeModels(
   options: NormalizeOptions = {},
 ): readonly Model<"openai-completions">[] {
   const models: OmniRouteModel[] = [];
+  const byId = new Map<string, OmniRouteModel>();
+  for (const row of rows) if (!byId.has(row.id)) byId.set(row.id, row);
   const seen = new Set<string>();
-  for (const row of dropRedundantEffortVariants(rows)) {
+  for (const row of rows) {
     if (!isConversational(row)) continue;
     // First id wins; a duplicate must not fail the whole refresh.
     if (seen.has(row.id)) continue;
     seen.add(row.id);
+    const alias = effortAlias(row, byId);
+    if (
+      alias &&
+      Object.values(
+        thinkingLevelMap(parseEfforts(alias.base.capabilities?.effort_tiers)),
+      ).some((effort) => effort === alias.effort)
+    )
+      continue;
     models.push(row);
   }
   const eligible = new Set(models.map((model) => model.id));
   return models
     .filter((model) => !isExactProviderMirror(model.id, model.parent, eligible))
-    .map((model) => toModel(providerId, baseUrl, model, options))
+    .map((model) =>
+      toModel(providerId, baseUrl, model, options, !!effortAlias(model, byId)),
+    )
     .sort((left, right) => left.id.localeCompare(right.id));
 }
 
@@ -169,17 +179,22 @@ function toModel(
   baseUrl: string,
   model: OmniRouteModel,
   options: NormalizeOptions,
+  fixedEffort: boolean,
 ): Model<"openai-completions"> {
   const efforts = parseEfforts(model.capabilities?.effort_tiers);
   const reasoning =
     model.capabilities?.reasoning === true ||
     model.capabilities?.thinking === true ||
     efforts.some((effort) => effort !== "none");
-  const map = reasoning
-    ? Array.isArray(model.capabilities?.effort_tiers)
-      ? thinkingLevelMap(efforts)
-      : DEFAULT_EFFORT_MAP
-    : undefined;
+  // Explicit client effort overrides generic gateway aliases, so fixed routes
+  // must not inherit the base model's adjustable controls.
+  const map = fixedEffort
+    ? thinkingLevelMap([])
+    : reasoning
+      ? Array.isArray(model.capabilities?.effort_tiers)
+        ? thinkingLevelMap(efforts)
+        : DEFAULT_EFFORT_MAP
+      : undefined;
   const contextWindow =
     positive(model.context_length) ??
     positive(model.max_input_tokens) ??

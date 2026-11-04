@@ -267,8 +267,15 @@ export function createOmniRouteProvider(): Provider<"openai-completions"> {
         scope: requestedScope,
       });
     },
-    stream: (model, context, options) =>
-      streams.stream(model, context, withGatewayHeaders(options)),
+    stream: (model, context, options) => {
+      const effort = options?.reasoningEffort;
+      // Pi's direct stream falls back to the requested value for null mappings.
+      const supported =
+        effort && model.thinkingLevelMap?.[effort] === null
+          ? { ...options, reasoningEffort: undefined }
+          : options;
+      return streams.stream(model, context, withGatewayHeaders(supported));
+    },
     streamSimple: (model, context, options) =>
       streams.streamSimple(model, context, withGatewayHeaders(options)),
   };
