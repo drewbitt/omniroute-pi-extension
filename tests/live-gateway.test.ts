@@ -85,10 +85,12 @@ it("carries the session id and an opted-in control to the gateway", {
   const models = connected.getModels("omniroute");
   // Prefer a free routing alias so the probe costs nothing, then any
   // zero-cost chat model, mirroring the other live tests.
-  const model =
-    models.find((m) => m.id.startsWith("auto/") && m.cost.input === 0) ??
-    models.find((m) => m.cost.input === 0 && m.cost.output === 0) ??
-    models[0];
+  const pinned = process.env.OMNIROUTE_LIVE_MODEL;
+  const model = pinned
+    ? models.find((m) => m.id === pinned)
+    : (models.find((m) => m.id.startsWith("auto/") && m.cost.input === 0) ??
+      models.find((m) => m.cost.input === 0 && m.cost.output === 0) ??
+      models[0]);
   assert(model, "live catalog contains no model");
 
   const saved = process.env.OMNIROUTE_COMPRESSION;
@@ -108,6 +110,7 @@ it("carries the session id and an opted-in control to the gateway", {
       },
       {
         sessionId: SESSION_ID,
+        maxTokens: 512,
         signal: AbortSignal.timeout(150_000),
         maxRetries: 0,
         onResponse: (seen) => {

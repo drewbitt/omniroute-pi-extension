@@ -164,17 +164,127 @@ describe("pricing merge", () => {
     });
   });
 
-  it("resolves metered reseller aliases (opencode → opencode-go)", () => {
+  it("resolves provider aliases without borrowing subscription prices", () => {
     const table: PricingTable = {
-      "opencode-go": { "deepseek-v4-flash": { input: 0.14, output: 0.28 } },
+      deepseek: { "deepseek-v4-flash": { input: 0.14, output: 0.28 } },
     };
-    const row = { id: "opencode/deepseek-v4-flash", owned_by: "opencode" };
+    const row = { id: "ds/deepseek-v4-flash", owned_by: "ds" };
     assert.deepEqual(resolvePricing(row, table), {
       input: 0.14,
       output: 0.28,
       cached: undefined,
       cache_creation: undefined,
     });
+  });
+
+  it("separates OpenCode Go subscriptions from metered Zen and legacy rows", () => {
+    const table: PricingTable = {
+      "opencode-go": { model: { input: 9, output: 18 } },
+    };
+    for (const provider of ["opencode-go", "muse-code"]) {
+      for (const pricing of [undefined, { input: 9, output: 18 }]) {
+        const rows = [{ id: `${provider}/model`, owned_by: provider, pricing }];
+        assert.equal(applyPricingTable(rows, table)[0]?.pricing, undefined);
+        assert.equal(applyPricingTable(rows, {})[0]?.pricing, undefined);
+      }
+    }
+    for (const provider of ["opencode-zen", "opencode", "oc"]) {
+      assert.equal(
+        resolvePricing({ id: `${provider}/model` }, table),
+        undefined,
+      );
+      const pricing = { input: 1, output: 2 };
+      assert.equal(
+        resolvePricing({ id: `${provider}/model`, pricing }, table),
+        pricing,
+      );
+    }
+  });
+
+  it("soft-fails pricing timeouts without discarding a successfully fetched catalog", async (t) => {
+    const server = await fixture({ payload: { data: [row("vendor/model")] } });
+    const originalFetch = globalThis.fetch;
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (...args: Parameters<typeof fetch>) => {
+        if (String(args[0]).endsWith("/api/pricing")) {
+          throw new DOMException("fixture timeout", "TimeoutError");
+        }
+        return originalFetch(...args);
+      },
+    );
+    const provider = createOmniRouteProvider();
+    await provider.refreshModels!(
+      refreshHarness({ credential: credential(server.baseUrl) }).context,
+    );
+    assert.deepEqual(
+      provider.getModels().map((model) => model.id),
+      ["vendor/model"],
+    );
+  });
+
+  it("soft-fails a pricing response-body timeout but preserves caller cancellation", async (t) => {
+    const controller = new AbortController();
+    t.mock.method(globalThis, "fetch", async () => {
+      const response = new Response("{}");
+      t.mock.method(response, "json", async () => {
+        throw new DOMException("fixture timeout", "TimeoutError");
+      });
+      return response;
+    });
+    assert.equal(
+      await fetchPricingTable(
+        { baseUrl: "http://fixture/v1" },
+        "fixture-key",
+        controller.signal,
+      ),
+      null,
+    );
+    controller.abort();
+    await assert.rejects(
+      fetchPricingTable(
+        { baseUrl: "http://fixture/v1" },
+        "fixture-key",
+        controller.signal,
+      ),
+      { name: "AbortError" },
+    );
+  });
+
+  it("uses complete public catalog prices without contacting management endpoints", async () => {
+    const server = await fixture({
+      payload: {
+        data: [
+          row("vendor/model", {
+            pricing: {
+              input: 1,
+              output: 2,
+              long_context: { threshold: 100, input: 3 },
+            },
+          }),
+          row("opencode-go/model", {
+            owned_by: "opencode-go",
+            pricing: { input: 99, output: 99 },
+          }),
+        ],
+      },
+    });
+    const provider = createOmniRouteProvider();
+    await provider.refreshModels!(
+      refreshHarness({ credential: credential(server.baseUrl) }).context,
+    );
+    assert.equal(server.pricingRequests, 0);
+    assert.equal(
+      provider.getModels().find((model) => model.id === "vendor/model")?.cost
+        .tiers?.[0]?.input,
+      3,
+    );
+    assert.deepEqual(
+      provider.getModels().find((model) => model.id === "opencode-go/model")
+        ?.cost,
+      { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    );
   });
 
   it("leaves flat-rate providers unpriced (coding plan, web session, Command Code)", () => {
@@ -255,16 +365,18 @@ describe("pricing merge", () => {
       b: { "deepseek-v4-flash": { input: 3, output: 4 } },
     };
     const row = {
-      id: "cmd/deepseek/deepseek-v4-flash",
-      owned_by: "command-code",
+      id: "unknown/deepseek/deepseek-v4-flash",
+      owned_by: "unknown",
     };
-    // 'cc' namespace absent, basename ambiguous → stays unpriced
+    // No matching namespace and an ambiguous basename → stays unpriced.
     assert.equal(resolvePricing(row, table), undefined);
+    assert.equal(applyPricingTable([row], table)[0]?.pricing, undefined);
   });
 
   it("uses basename when exactly one namespace prices it", () => {
     const table: PricingTable = {
       only: { "some-model": { input: 0.5, output: 1 } },
+      "opencode-go": { "some-model": { input: 99, output: 99 } },
     };
     const row = { id: "unknown/prefix/some-model", owned_by: "unknown" };
     assert.deepEqual(resolvePricing(row, table), {
@@ -273,6 +385,10 @@ describe("pricing merge", () => {
       cached: undefined,
       cache_creation: undefined,
     });
+    assert.deepEqual(
+      applyPricingTable([row], table)[0]?.pricing,
+      resolvePricing(row, table),
+    );
   });
 
   it("fetchPricingTable soft-fails on HTTP error", async () => {
@@ -310,6 +426,13 @@ describe("pricing merge", () => {
       pricing: {
         cc: { "claude-sonnet-4-6": { input: 3, output: 15, cached: 0.3 } },
         openrouter: { "deepseek-v4-flash": { input: 0.5, output: 1 } },
+        bare: {
+          model: {
+            input: 1,
+            output: 2,
+            long_context: { threshold: 100, inclusive: true, output: 4 },
+          },
+        },
       },
     });
     const provider = createOmniRouteProvider();
@@ -336,13 +459,22 @@ describe("pricing merge", () => {
       cacheRead: 0.012852,
       cacheWrite: 0,
     });
-    // unpriced stays zero
+    // Legacy management enrichment retains tier metadata through parse/merge.
     const bare = models.find((m) => m.id === "bare/model");
     assert.deepEqual(bare?.cost, {
-      input: 0,
-      output: 0,
+      input: 1,
+      output: 2,
       cacheRead: 0,
       cacheWrite: 0,
+      tiers: [
+        {
+          inputTokensAbove: 99,
+          input: 1,
+          output: 4,
+          cacheRead: 0,
+          cacheWrite: 0,
+        },
+      ],
     });
   });
 

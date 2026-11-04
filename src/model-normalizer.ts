@@ -26,9 +26,18 @@ const EFFORTS = new Set([
   "high",
   "xhigh",
   "max",
+  "ultra",
 ]);
 
-type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+type Effort =
+  | "none"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max"
+  | "ultra";
 
 // For reasoning models that advertise no effort tiers: low through xhigh are
 // accepted everywhere (xhigh gets down-shifted per provider), while raw `max`
@@ -46,10 +55,8 @@ const DEFAULT_EFFORT_MAP = {
 
 // Effort-suffixed rows (`<model>-low`, `-xhigh`, ...) are aliases the gateway
 // synthesizes for clients that cannot send reasoning_effort. pi picks effort
-// via thinking levels, so when the base row exists and advertises the tier,
-// the variant adds nothing and is dropped. Variants without a base row, or
-// for tiers the base does not advertise, are kept.
-const EFFORT_SUFFIX = /^(.*?)-(none|minimal|low|medium|high|xhigh|max)$/;
+// via thinking levels. Drop a variant only when the base can send that tier.
+const EFFORT_SUFFIX = /^(.*?)-(none|minimal|low|medium|high|xhigh|max|ultra)$/;
 
 function dropRedundantEffortVariants(
   rows: readonly OmniRouteModel[],
@@ -61,9 +68,10 @@ function dropRedundantEffortVariants(
     if (!match) return true;
     const base = byId.get(match[1]);
     if (!base) return true;
-    return !parseEfforts(base.capabilities?.effort_tiers).includes(
-      match[2] as Effort,
-    );
+    // Only fold tiers the base can actually send. In particular, Pi max maps
+    // to ultra when available, so a distinct native -max route must survive.
+    const map = thinkingLevelMap(parseEfforts(base.capabilities?.effort_tiers));
+    return !Object.values(map).some((effort) => effort === match[2]);
   });
 }
 
@@ -168,7 +176,9 @@ function toModel(
     model.capabilities?.thinking === true ||
     efforts.some((effort) => effort !== "none");
   const map = reasoning
-    ? (thinkingLevelMap(efforts) ?? DEFAULT_EFFORT_MAP)
+    ? Array.isArray(model.capabilities?.effort_tiers)
+      ? thinkingLevelMap(efforts)
+      : DEFAULT_EFFORT_MAP
     : undefined;
   const contextWindow =
     positive(model.context_length) ??
@@ -193,12 +203,7 @@ function toModel(
     reasoning,
     ...(map ? { thinkingLevelMap: map } : {}),
     input: vision ? ["text", "image"] : ["text"],
-    cost: {
-      input: price(model.pricing?.input),
-      output: price(model.pricing?.output),
-      cacheRead: price(model.pricing?.cached),
-      cacheWrite: price(model.pricing?.cache_creation),
-    },
+    cost: modelCost(model.pricing),
     contextWindow,
     maxTokens: Math.min(maxTokens, contextWindow, MAX_OUTPUT_TOKENS_CEILING),
     compat: compatFor(model, options),
@@ -253,7 +258,6 @@ function parseEfforts(value: unknown): Effort[] {
 
 function thinkingLevelMap(efforts: readonly Effort[]) {
   const available = new Set(efforts);
-  if (available.size === 0) return undefined;
   return {
     // Never send "none": some providers reject it even when they advertise it,
     // and pi sends map.off on every no-effort request (title generation etc.).
@@ -264,8 +268,54 @@ function thinkingLevelMap(efforts: readonly Effort[]) {
     medium: available.has("medium") ? "medium" : null,
     high: available.has("high") ? "high" : null,
     xhigh: available.has("xhigh") ? "xhigh" : null,
-    max: available.has("max") ? "max" : null,
+    max: available.has("ultra") ? "ultra" : available.has("max") ? "max" : null,
   } as const;
+}
+
+function modelCost(
+  pricing: OmniRouteModel["pricing"],
+): Model<"openai-completions">["cost"] {
+  const cost = {
+    input: price(pricing?.input),
+    output: price(pricing?.output),
+    cacheRead: price(pricing?.cached),
+    cacheWrite: price(pricing?.cache_creation),
+  };
+  const tier = pricing?.long_context;
+  if (
+    !isRecord(tier) ||
+    typeof tier.threshold !== "number" ||
+    !Number.isSafeInteger(tier.threshold) ||
+    tier.threshold <= 0
+  )
+    return cost;
+  const rates = { ...cost };
+  const fields = {
+    input: "input",
+    output: "output",
+    cached: "cacheRead",
+    cache_creation: "cacheWrite",
+  } as const;
+  let hasRates = false;
+  for (const [source, target] of Object.entries(fields)) {
+    const value = tier[source];
+    if (value === undefined) continue;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+      return cost;
+    rates[target] = value;
+    hasRates = true;
+  }
+  if (!hasRates) return cost;
+  return {
+    ...cost,
+    tiers: [
+      {
+        // Pi uses >; integer token counts let >= N be represented as > N - 1.
+        inputTokensAbove: tier.threshold - (tier.inclusive === true ? 1 : 0),
+        ...rates,
+      },
+    ],
+  };
 }
 
 function isConversational(model: OmniRouteModel): boolean {

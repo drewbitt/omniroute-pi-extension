@@ -36,6 +36,8 @@ export type OmniRouteModel = {
     output?: number;
     cached?: number;
     cache_creation?: number;
+    /** Optional gateway tier; validated independently so bad enrichment cannot hide a model. */
+    long_context?: unknown;
   };
 };
 
@@ -221,7 +223,7 @@ export function managementBaseUrl(baseUrl: string): string | undefined {
 /**
  * Best-effort fetch of the management pricing table (`GET /api/pricing`).
  * Returns `null` on any failure so catalog discovery never depends on it;
- * aborts propagate as AbortError.
+ * Caller cancellation propagates; the optional request's own timeout soft-fails.
  */
 export async function fetchPricingTable(
   config: OmniRouteConfig,
@@ -245,14 +247,15 @@ export async function fetchPricingTable(
       },
       signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     });
-  } catch (error) {
-    if (isAbort(error)) throw abortError();
+  } catch {
+    if (signal.aborted) throw abortError();
     return null;
   }
   if (!response.ok) return null;
   try {
     return await response.json();
   } catch {
+    if (signal.aborted) throw abortError();
     return null;
   }
 }

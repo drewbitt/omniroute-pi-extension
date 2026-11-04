@@ -26,7 +26,11 @@ import {
   type NormalizeOptions,
   normalizeModels,
 } from "./src/model-normalizer.ts";
-import { applyPricingTable, parsePricingTable } from "./src/pricing-merge.ts";
+import {
+  applyPricingTable,
+  needsPricingTable,
+  parsePricingTable,
+} from "./src/pricing-merge.ts";
 
 export const PROVIDER_ID = "omniroute";
 const PROVIDER_NAME = "OmniRoute";
@@ -188,7 +192,9 @@ async function discoverCatalog(
 ): Promise<readonly Model<"openai-completions">[] | undefined> {
   const catalog = await fetchModelCatalog({ baseUrl }, apiKey, signal);
   if (signal.aborted) return undefined;
-  const pricingPayload = await fetchPricingTable({ baseUrl }, apiKey, signal);
+  const pricingPayload = needsPricingTable(catalog)
+    ? await fetchPricingTable({ baseUrl }, apiKey, signal)
+    : null;
   if (signal.aborted) return undefined;
   const enriched = applyPricingTable(
     catalog,

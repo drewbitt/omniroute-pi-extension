@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import {
+  calculateCost,
+  clampThinkingLevel,
+  getSupportedThinkingLevels,
+  type Usage,
+} from "@earendil-works/pi-ai";
 import type { OmniRouteModel } from "../src/gateway-catalog.ts";
 import { normalizeModels } from "../src/model-normalizer.ts";
 
@@ -50,6 +56,107 @@ describe("exact provider mirrors", () => {
       row("alias/opus", "cmd/claude-opus-4-6"),
     ]);
     assert.equal(out.length, 2);
+  });
+});
+
+describe("gateway effort tiers", () => {
+  it("maps Pi max to ultra while preserving distinct max and none routes", () => {
+    const out = normalizeModels("omniroute", "http://x/v1", [
+      {
+        ...row("vendor/model"),
+        capabilities: { effort_tiers: ["none", "max", { effort: "ultra" }] },
+      },
+      row("vendor/model-ultra"),
+      row("vendor/model-max"),
+      row("vendor/model-none"),
+      row("orphan-ultra"),
+    ]);
+    assert.deepEqual(
+      out.map((model) => model.id),
+      ["orphan-ultra", "vendor/model", "vendor/model-max", "vendor/model-none"],
+    );
+    assert.equal(
+      out.find((model) => model.id === "vendor/model")?.thinkingLevelMap?.max,
+      "ultra",
+    );
+  });
+
+  it("does not invent adjustable levels for explicit empty or unknown tier lists", () => {
+    for (const effort_tiers of [[], ["future-tier"]]) {
+      const [model] = normalizeModels("omniroute", "http://x/v1", [
+        {
+          ...row("vendor/model"),
+          capabilities: { reasoning: true, effort_tiers },
+        },
+      ]);
+      assert(model);
+      assert.equal(model.reasoning, true);
+      assert(
+        Object.values(model.thinkingLevelMap ?? {}).every(
+          (value) => value === null,
+        ),
+      );
+      assert.equal(Object.keys(model.thinkingLevelMap ?? {}).length, 7);
+      assert.deepEqual(getSupportedThinkingLevels(model), []);
+      assert.equal(clampThinkingLevel(model, "max"), "off");
+    }
+  });
+});
+
+describe("long-context catalog pricing", () => {
+  const pricing = { input: 1, output: 2, cached: 0.1, cache_creation: 1.25 };
+
+  function costAt(input: number, cacheRead: number, inclusive: boolean) {
+    const [model] = normalizeModels("omniroute", "http://x/v1", [
+      {
+        ...row("vendor/model"),
+        pricing: {
+          ...pricing,
+          long_context: { threshold: 100, inclusive, input: 3, output: 4 },
+        },
+      },
+    ]);
+    assert(model);
+    const usage: Usage = {
+      input,
+      cacheRead,
+      output: 10,
+      cacheWrite: 0,
+      totalTokens: input + cacheRead + 10,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
+    calculateCost(model, usage);
+    return usage.cost;
+  }
+
+  it("uses cache-inclusive input and matches strict and inclusive threshold boundaries", () => {
+    assert(Math.abs(costAt(90, 10, false).input - 90 / 1_000_000) < 1e-12);
+    assert(Math.abs(costAt(90, 10, true).input - 270 / 1_000_000) < 1e-12);
+    assert(Math.abs(costAt(91, 10, false).input - 273 / 1_000_000) < 1e-12);
+    assert(Math.abs(costAt(90, 10, true).cacheRead - 1 / 1_000_000) < 1e-12);
+    assert(Math.abs(costAt(90, 10, true).output - 40 / 1_000_000) < 1e-12);
+  });
+
+  it("ignores malformed tiers without dropping models or their flat prices", () => {
+    for (const long_context of [
+      null,
+      [],
+      {},
+      { threshold: -1, input: 3 },
+      { threshold: 100, input: "3" },
+      { threshold: 100, input: Number.NaN },
+      { threshold: 100 },
+    ]) {
+      const [model] = normalizeModels("omniroute", "http://x/v1", [
+        { ...row("vendor/model"), pricing: { ...pricing, long_context } },
+      ]);
+      assert.deepEqual(model?.cost, {
+        input: 1,
+        output: 2,
+        cacheRead: 0.1,
+        cacheWrite: 1.25,
+      });
+    }
   });
 });
 

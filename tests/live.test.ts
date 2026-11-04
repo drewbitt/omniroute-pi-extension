@@ -90,11 +90,7 @@ it("completes a bounded live request through Pi ModelRuntime", {
     {
       signal: AbortSignal.timeout(120_000),
       maxRetries: 0,
-      onPayload(payload) {
-        return payload && typeof payload === "object"
-          ? { ...payload, max_completion_tokens: 512 }
-          : undefined;
-      },
+      maxTokens: 512,
     },
   );
 

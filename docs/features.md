@@ -10,7 +10,7 @@ The extension unconditionally registers one complete `Provider<"openai-completio
 
 ## Catalog discovery
 
-The sole discovery dependency is authenticated `GET <baseUrl>/models?prefix=alias&configuredOnly=true`, where `baseUrl` ends in `/v1`. OmniRoute implements both query parameters: alias mode avoids canonical twins, and configured-only mode filters routes without an eligible connection. Both OpenAI's `{data:[...]}` envelope and a bare array are accepted. Network errors, non-2xx responses, malformed JSON, invalid envelopes, or invalid row shapes reject the refresh. Cancellation is preserved during connection and response-body reads.
+The sole discovery dependency is authenticated `GET <baseUrl>/models?prefix=alias&configuredOnly=true`, where `baseUrl` ends in `/v1`. OmniRoute implements both query parameters: alias mode avoids canonical twins, and configured-only mode filters routes without an eligible connection. Both OpenAI's `{data:[...]}` envelope and a bare array are accepted. Network errors, non-2xx responses, malformed JSON, or invalid envelopes reject the refresh. Invalid rows are dropped; an empty catalog is valid. Cancellation is preserved during connection and response-body reads.
 
 No management, OpenCode, or VS Code endpoint is required. Listing is not treated as proof that every route is callable.
 
@@ -18,14 +18,15 @@ No management, OpenCode, or VS Code endpoint is required. Listing is not treated
 
 - Model IDs are byte-for-byte catalog IDs. Bare combos are not prefixed or slugged.
 - Explicit embedding, image, video, audio, rerank, moderation, and music model types are omitted, as are explicit non-text output models.
-- Exact duplicate conversational IDs reject the refresh. OmniRoute owns catalog deduplication, so the extension does not invent a merged capability profile.
+- For duplicate conversational IDs, the first row wins. Redundant effort aliases and exact provider mirrors are dropped only when the surviving base or parent can serve the same route.
+- Pi's `max` level sends `ultra` when the catalog advertises it. Separate `-max` and `-none` routes remain when the base cannot select those tiers. Explicit empty or unrecognized tier lists expose no adjustable levels; Pi clamps a requested level to `off`. Missing tier metadata retains the compatibility default.
 - Reasoning is enabled only by explicit `capabilities.reasoning`, `capabilities.thinking`, or a recognized adjustable `capabilities.effort_tiers` value; `none` alone fails closed.
 - Vision is enabled only by image input or explicit vision/attachment capability.
 - Positive reported limits are used. Missing limits use Pi's compatibility defaults of 128,000 context and 16,384 output, with output capped to context.
-- Explicit `/v1/models` pricing is mapped from OmniRoute's per-million-token fields, enriched from the management `GET /api/pricing` table when present. Enrichment resolves by exact provider id, then a small catalog-prefix → namespace alias table for metered resellers (e.g. `opencode` rows use `opencode-go` rates), then an unambiguous basename. Flat-rate / subscription / web-session providers (coding plans, `*-web`, and Command Code) are deliberately left unpriced so a reseller's per-token list price is never attributed to a subscription — they map to zero, matching OmniRoute's own flat-rate treatment. Rows that stay unpriced for any other reason (missing rates, ambiguous basenames, or no management access) also map to zero — unknown rather than free. The management call is best-effort: discovery never depends on it.
+- Catalog prices use OmniRoute's numeric USD-per-million fields, including `long_context` tiers. Missing tier rates inherit base rates; invalid tiers leave flat prices intact. Missing prices may be enriched from `GET /api/pricing` by provider, a known provider alias, or an unambiguous basename. OpenCode Go, Muse Code, and other subscription routes stay at zero per-token cost, even without management access. Zen and legacy OpenCode routes never borrow Go prices. Other missing prices also map to zero because Pi requires numbers; zero does not prove a route is free. Fully priced or subscription-only catalogs skip the management request. Independent pricing failures keep the catalog usable; caller cancellation still stops publication.
 - Every model's display name carries its underlying provider (the catalog `owned_by`), with redundant `prefix/` and `Vendor:` segments stripped; models without a catalog name fall back to the routing ID.
 - Every model emits `compat: { sendSessionAffinityHeaders: true, sessionAffinityFormat: "openrouter" }`. That pair is the only pi-ai shape that produces `x-session-id`, the only header OmniRoute reads for session affinity; see [ADR 0003](./adr/0003-adopt-gateway-request-controls.md).
-- `OMNIROUTE_STRICT_TOOLS` additionally emits `compat.supportsStrictMode: true`, but only for rows whose catalog advertises `capabilities.structured_output`. Strict sampling is an endpoint opt-in in pi, and one gateway model id can route to many upstreams, so it is off by default.
+- `OMNIROUTE_STRICT_TOOLS` additionally emits `compat.supportsStrictMode: true`, but only for rows whose catalog advertises `capabilities.structured_output`. Pi also requires each tool to request constrained sampling; an explicit tool opt-out stays in effect. Strict sampling is an endpoint opt-in in Pi, and one gateway model id can route to many upstreams, so it is off by default.
 
 ## Persistence and endpoint isolation
 

@@ -13,3 +13,11 @@ Earlier implementations made an undocumented VS Code metadata route a mandatory 
 ## Consequences
 
 Some models without explicit reasoning metadata appear as non-reasoning even if their names imply otherwise. This fails closed and keeps discovery independent from OpenCode/VS Code implementation details. Future enrichment must be optional, soft-failing, and must never create or rename models.
+
+## Amendment (2026-11-03)
+
+The extension now recognizes `ultra`. Pi's highest UI level is `max`, so it sends `ultra` when the gateway advertises that tier. A separate native `-max` route remains available when the base's max control selects ultra instead. The extension also retains `-none` routes because its off control deliberately omits explicit `none`.
+
+Redundant suffix aliases may be hidden only when the base model can send that exact effort. Surviving IDs are unchanged; the extension never synthesizes a base model. This supersedes the earlier prohibition on hiding suffix variants.
+
+Explicit empty or unrecognized tier arrays add no adjustable levels. Missing tier metadata retains the compatibility map established by live testing. An omitted list cannot reliably distinguish fixed reasoning from incomplete gateway metadata.

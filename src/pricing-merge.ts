@@ -4,10 +4,8 @@ import type { OmniRouteModel } from "./gateway-catalog.ts";
  * Fill in pricing for catalog rows that /v1/models leaves unpriced, using the
  * gateway's `/api/pricing` table.
  *
- * Rows only carry per-model pricing when their provider id matches a pricing
- * namespace exactly. Some providers price under a different namespace (`oc`/
- * `opencode` rows use `opencode-go` rates), so those arrive with no pricing
- * and would otherwise show as zero cost in pi.
+ * Current gateways publish merged pricing directly. The management table is
+ * a fallback for older gateways and rows whose catalog pricing is missing.
  *
  * Flat-rate providers (coding plans, web sessions, Command Code, Claude Code;
  * upstream flatRateProviders.ts, #5552/#9067) bill a subscription, not per
@@ -23,20 +21,13 @@ import type { OmniRouteModel } from "./gateway-catalog.ts";
  * Best effort: any fetch/parse failure keeps the original rows untouched.
  */
 
-type PricingEntry = {
-  input?: number;
-  output?: number;
-  cached?: number;
-  cache_creation?: number;
-};
+type PricingEntry = NonNullable<OmniRouteModel["pricing"]>;
 
 export type PricingTable = Record<string, Record<string, PricingEntry>>;
 
 /** Catalog provider id or public id prefix → pricing namespace. */
 const NAMESPACE_ALIASES: Record<string, string> = {
-  oc: "opencode-go",
-  opencode: "opencode-go",
-  "opencode-zen": "opencode-go",
+  oc: "opencode",
   kr: "kiro",
   cx: "codex",
   ds: "deepseek",
@@ -57,6 +48,8 @@ const FLAT_RATE_PROVIDERS: ReadonlySet<string> = new Set([
   "minimax",
   "kimi-coding",
   "kimi-coding-apikey",
+  "muse-code",
+  "opencode-go",
   "xiaomi-mimo",
   "bailian-coding-plan",
   "qwen-cloud-token-plan",
@@ -78,6 +71,20 @@ function isFlatRateProvider(id: string | undefined): boolean {
   const normalized = id.trim().toLowerCase();
   if (!normalized) return false;
   return FLAT_RATE_PROVIDERS.has(normalized) || normalized.endsWith("-web");
+}
+
+function isFlatRateRow(row: OmniRouteModel): boolean {
+  return (
+    isFlatRateProvider(row.owned_by ?? undefined) ||
+    isFlatRateProvider(idPrefix(row.id))
+  );
+}
+
+/** Avoid management access when public catalog pricing is already sufficient. */
+export function needsPricingTable(rows: readonly OmniRouteModel[]): boolean {
+  return rows.some(
+    (row) => !isFlatRateRow(row) && !hasUsableRates(row.pricing),
+  );
 }
 
 /** True when a pricing entry carries at least one usable rate. */
@@ -104,6 +111,9 @@ function toRowPricing(
     output: entry.output,
     cached: entry.cached,
     cache_creation: entry.cache_creation,
+    ...(entry.long_context !== undefined
+      ? { long_context: entry.long_context }
+      : {}),
   };
 }
 
@@ -161,6 +171,9 @@ export function parsePricingTable(payload: unknown): PricingTable {
           entry[field] = value;
         }
       }
+      if (Object.hasOwn(raw, "long_context")) {
+        entry.long_context = (raw as Record<string, unknown>).long_context;
+      }
       if (hasUsableRates(entry)) parsed[normalizeKey(model)] = entry;
     }
     if (Object.keys(parsed).length > 0) table[normalizeKey(namespace)] = parsed;
@@ -184,7 +197,8 @@ export function buildPricingBasenameIndex(
   table: PricingTable,
 ): PricingBasenameIndex {
   const index: PricingBasenameIndex = new Map();
-  for (const namespace of Object.values(table)) {
+  for (const [provider, namespace] of Object.entries(table)) {
+    if (isFlatRateProvider(provider)) continue;
     for (const [key, entry] of Object.entries(namespace)) {
       const hit = index.get(key);
       if (hit) hit.count += 1;
@@ -207,8 +221,8 @@ export function resolvePricing(
   // leak onto them. This also strips explicit catalog pricing on such rows:
   // if /v1/models attaches metered rates to a subscription row, the flat-rate
   // classification wins.
-  if (isFlatRateProvider(ownedBy) || isFlatRateProvider(prefix)) {
-    return hasUsableRates(row.pricing) ? undefined : row.pricing;
+  if (isFlatRateRow(row)) {
+    return undefined;
   }
 
   if (row.pricing && hasUsableRates(row.pricing)) return row.pricing;
@@ -247,7 +261,8 @@ export function resolvePricing(
     } else {
       let found: PricingEntry | undefined;
       let matches = 0;
-      for (const namespace of Object.values(table)) {
+      for (const [provider, namespace] of Object.entries(table)) {
+        if (isFlatRateProvider(provider)) continue;
         const entry = findModel(namespace, base);
         if (entry) {
           matches += 1;
@@ -266,7 +281,6 @@ export function applyPricingTable(
   rows: readonly OmniRouteModel[],
   table: PricingTable,
 ): OmniRouteModel[] {
-  if (Object.keys(table).length === 0) return [...rows];
   const basenameIndex = buildPricingBasenameIndex(table);
   return rows.map((row) => {
     const resolved = resolvePricing(row, table, basenameIndex);
