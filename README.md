@@ -4,14 +4,13 @@
 ![Pi](https://img.shields.io/badge/pi-1.5.x-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 
-Use models from an [OmniRoute](https://github.com/cheaper-inference/OmniRoute) gateway in [Pi](https://pi.dev). The extension targets Pi 1.5.x, loads the gateway's live model catalog, and sends requests through Pi's built-in OpenAI Chat Completions transport.
+Use models from an [OmniRoute](https://github.com/cheaper-inference/OmniRoute) gateway in [Pi](https://pi.dev). The extension loads the gateway's live model catalog and sends requests through Pi's built-in OpenAI Chat Completions transport.
 
 ## Features
 
 - Model list synced through Pi's provider lifecycle, so `/model`, Ctrl+P, and `pi --list-models` all see gateway models.
-- Estimated token costs on every turn, including advertised long-context rates. OpenCode Go, Muse Code, and other subscription routes stay at zero per-token cost.
-- Duplicate rows cleaned up before they reach the picker: effort-suffixed variants fold into their base models, and aliases of an existing row are dropped.
-- Reasoning effort follows what each model supports. Pi's `max` selects `ultra` when advertised; a separate native `-max` route stays available. Retained aliases keep their encoded effort. Explicit empty tier lists add no adjustable levels; older catalogs without tier metadata keep compatibility defaults.
+- Estimated token costs on every turn, including advertised long-context rates.
+- Reasoning effort follows the gateway's advertised tiers.
 - Session affinity sent to the gateway as `x-session-id`, so sticky routing and prompt-cache affinity survive compaction instead of falling back to a hash of the first message.
 - Optional per-request gateway controls (memory/skills injection, prompt compression, response cache, strict tool schemas) that default to off and need no config file.
 - A failed sync keeps your current model list, and cached catalogs stay available offline for subagents.
@@ -43,10 +42,6 @@ export OMNIROUTE_BASE_URL=http://127.0.0.1:20128
 export OMNIROUTE_API_KEY=your-key  # optional on servers without API-key auth
 ```
 
-Configure the endpoint through `/login` or these environment variables. A `models.json` provider `baseUrl` override does not replace the native auth endpoint.
-
-After upgrading, run `/omni sync` to refresh saved model capabilities and prices. See [CHANGELOG.md](./CHANGELOG.md) for migration notes.
-
 ## Gateway controls
 
 These are optional, read from the environment on every request, and off by default, so an unconfigured install sends exactly the same bytes as one without this feature. Values accept `1`, `true`, `yes`, or `on`.
@@ -56,7 +51,7 @@ These are optional, read from the environment on every request, and off by defau
 | `OMNIROUTE_NO_MEMORY` | Skip OmniRoute's memory + skills injection, which costs tokens on every call and duplicates what Pi already provides |
 | `OMNIROUTE_COMPRESSION` | Override OmniRoute's prompt-compression plan: `off`, `default`, `engine:<id>`, or a combo id |
 | `OMNIROUTE_NO_CACHE` | Bypass OmniRoute's response cache |
-| `OMNIROUTE_STRICT_TOOLS` | Allow strict JSON-schema sampling for tools that request it on models advertising structured output; run `/omni sync` after changing it |
+| `OMNIROUTE_STRICT_TOOLS` | Allow strict tool schemas for tools that request them on supported models; run `/omni sync` after changing it |
 
 OmniRoute reports the plan it applied in the `X-OmniRoute-Compression` response header, so `/omni`-side behavior is verifiable from a response. Session affinity needs no configuration: Pi's session id is always sent as `x-session-id`.
 
@@ -76,8 +71,6 @@ While an OmniRoute model is your active model, the footer shows the gateway's mo
 - OmniRoute stays the source of truth. The extension does not create or rename model IDs, aliases, combos, `auto/*` routes, or reasoning variants.
 - Chat-capable models keep their OmniRoute IDs unchanged in Pi's model picker.
 - Pi handles credentials, streaming, and tool calls.
-- Current gateway catalog prices are used directly. The management pricing table is fetched only when non-subscription rows lack usable catalog rates; its own timeout does not reject discovery.
-- Costs are catalog estimates. Cache-write usage remains understated when the gateway reports `cache_creation_tokens` rather than the `cache_write_tokens` field Pi reads.
 - Each secret-key credential gets its own refreshed catalog instead of sharing one.
 - The extension never writes `models.json` and keeps no cache of its own.
 

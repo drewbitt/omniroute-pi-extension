@@ -245,49 +245,48 @@ it("respects endpoint and per-tool strict-sampling opt-outs", async () => {
   }
 });
 
-it("leaves retained aliases at their fixed effort despite inherited base capabilities", async () => {
-  const base = {
-    id: "synced/reasoner",
-    capabilities: {
-      reasoning: true,
-      effort_tiers: ["none", "low", "high", "max", "ultra"],
-    },
-  };
-  const catalog = normalizeModels("omniroute", baseUrl, [
-    base,
-    { ...base, id: `${base.id}-none` },
-    { ...base, id: `${base.id}-max` },
-  ]);
+it("omits unadvertised effort through both stream APIs", async () => {
   const provider = createOmniRouteProvider();
-  for (const id of [`${base.id}-none`, `${base.id}-max`]) {
-    const target = catalog.find((entry) => entry.id === id);
+  for (const effort_tiers of [undefined, [], ["future-tier"]]) {
+    const [target] = normalizeModels("omniroute", baseUrl, [
+      {
+        id: "unknown-effort",
+        capabilities: { reasoning: true, effort_tiers },
+      },
+    ]);
     assert(target);
-    for (const reasoning of [undefined, "max"] as const) {
+    for (const simple of [false, true]) {
       const before = requests.length;
-      const result = await provider
-        .streamSimple(target, context(), {
-          apiKey: "fixture",
-          maxRetries: 0,
-          reasoning,
-        })
-        .result();
+      const result = await (simple
+        ? provider.streamSimple(target, context(), {
+            apiKey: "fixture",
+            maxRetries: 0,
+            reasoning: "max",
+          })
+        : provider.stream(target, context(), {
+            apiKey: "fixture",
+            maxRetries: 0,
+            reasoningEffort: "max",
+          })
+      ).result();
       assert.equal(result.stopReason, "stop");
-      assert.equal(requests[before]?.model, id);
       assert.equal(requests[before]?.reasoning_effort, undefined);
     }
-    const before = requests.length;
-    await provider
-      .stream(target, context(), { apiKey: "fixture", maxRetries: 0 })
-      .result();
-    assert.equal(requests[before]?.reasoning_effort, undefined);
-    const direct = requests.length;
-    await provider
-      .stream(target, context(), {
-        apiKey: "fixture",
-        maxRetries: 0,
-        reasoningEffort: "max",
-      })
-      .result();
-    assert.equal(requests[direct]?.reasoning_effort, undefined);
   }
+});
+
+it("sends none for off only when the catalog advertises it", async () => {
+  const [target] = normalizeModels("omniroute", baseUrl, [
+    {
+      id: "off",
+      capabilities: { reasoning: true, effort_tiers: ["none", "high"] },
+    },
+  ]);
+  assert(target);
+  const before = requests.length;
+  const result = await createOmniRouteProvider()
+    .streamSimple(target, context(), { apiKey: "fixture", maxRetries: 0 })
+    .result();
+  assert.equal(result.stopReason, "stop");
+  assert.equal(requests[before]?.reasoning_effort, "none");
 });

@@ -1,164 +1,30 @@
 import type { OmniRouteModel } from "./gateway-catalog.ts";
 
-/**
- * Fill in pricing for catalog rows that /v1/models leaves unpriced, using the
- * gateway's `/api/pricing` table.
- *
- * Current gateways publish merged pricing directly. The management table is
- * a fallback for older gateways and rows whose catalog pricing is missing.
- *
- * Flat-rate providers (coding plans, web sessions, Command Code, Claude Code;
- * upstream flatRateProviders.ts, #5552/#9067) bill a subscription, not per
- * token. They are excluded before any lookup so resold list prices cannot be
- * attributed to them.
- *
- * Lookup order for unpriced rows:
- *   1. `owned_by` matches a namespace exactly.
- *   2. The provider id or id prefix maps through NAMESPACE_ALIASES.
- *   3. The model basename appears in exactly one namespace (ambiguous means
- *      unpriced: never borrow another reseller's rate).
- *
- * Best effort: any fetch/parse failure keeps the original rows untouched.
- */
-
 type PricingEntry = NonNullable<OmniRouteModel["pricing"]>;
-
 export type PricingTable = Record<string, Record<string, PricingEntry>>;
 
-/** Catalog provider id or public id prefix → pricing namespace. */
-const NAMESPACE_ALIASES: Record<string, string> = {
-  oc: "opencode",
-  kr: "kiro",
-  cx: "codex",
-  ds: "deepseek",
-  ag: "antigravity",
-};
-
-/**
- * Flat-rate / subscription provider ids. Mirrors OmniRoute's own classification
- * (`src/lib/usage/flatRateProviders.ts`): coding plans are explicit ids, and
- * every web-session provider (`-web`) is backed by a consumer subscription or
- * free tier. Command Code is a subscription service that upstream tracks as a
- * quota plan (#9921) but has not yet added to its flat-rate set, so it is
- * included here directly. Upstream deliberately keeps `codex`/`cx`, `byteplus`,
- * `minimax-cn`, and `glm-thinking` metered; those stay priced.
- */
-const FLAT_RATE_PROVIDERS: ReadonlySet<string> = new Set([
-  // Coding plans (mirrors upstream FLAT_RATE_SUBSCRIPTION_PROVIDER_IDS)
-  "minimax",
-  "kimi-coding",
-  "kimi-coding-apikey",
-  "muse-code",
-  "opencode-go",
-  "xiaomi-mimo",
-  "bailian-coding-plan",
-  "qwen-cloud-token-plan",
-  "glm",
-  "glm-cn",
-  // Claude Code plan (upstream #10773): OAuth Claude Pro/Max subscription.
-  "claude",
-  "cc",
-  // Command Code (subscription; #9921). `cmd` is its catalog alias and
-  // `cc-provider` the custom-connection prefix used on this gateway.
-  "command-code",
-  "cmd",
-  "cc-provider",
-]);
-
-/** Web-session providers bill a subscription/free tier, not per token. */
-function isFlatRateProvider(id: string | undefined): boolean {
-  if (!id) return false;
-  const normalized = id.trim().toLowerCase();
-  if (!normalized) return false;
-  return FLAT_RATE_PROVIDERS.has(normalized) || normalized.endsWith("-web");
-}
-
-function isFlatRateRow(row: OmniRouteModel): boolean {
+function hasRates(entry: PricingEntry | undefined): boolean {
   return (
-    isFlatRateProvider(row.owned_by ?? undefined) ||
-    isFlatRateProvider(idPrefix(row.id))
+    !!entry &&
+    [entry.input, entry.output, entry.cached, entry.cache_creation].some(
+      (value) =>
+        typeof value === "number" && Number.isFinite(value) && value >= 0,
+    )
   );
 }
 
-/** Avoid management access when public catalog pricing is already sufficient. */
 export function needsPricingTable(rows: readonly OmniRouteModel[]): boolean {
-  return rows.some(
-    (row) => !isFlatRateRow(row) && !hasUsableRates(row.pricing),
-  );
-}
-
-/** True when a pricing entry carries at least one usable rate. */
-function hasUsableRates(entry: PricingEntry | undefined): boolean {
-  if (!entry) return false;
-  return (
-    typeof entry.input === "number" ||
-    typeof entry.output === "number" ||
-    typeof entry.cached === "number" ||
-    typeof entry.cache_creation === "number"
-  );
-}
-
-function normalizeKey(value: string): string {
-  return value.trim().toLowerCase();
-}
-
-/** Convert one pricing entry to the catalog row's `pricing` shape. */
-function toRowPricing(
-  entry: PricingEntry,
-): NonNullable<OmniRouteModel["pricing"]> {
-  return {
-    input: entry.input,
-    output: entry.output,
-    cached: entry.cached,
-    cache_creation: entry.cache_creation,
-    ...(entry.long_context !== undefined
-      ? { long_context: entry.long_context }
-      : {}),
-  };
-}
-
-/** Case-insensitive lookup of a model key inside one namespace. */
-function findModel(
-  namespace: Record<string, PricingEntry> | undefined,
-  key: string,
-): PricingEntry | undefined {
-  if (!namespace) return undefined;
-  const lower = normalizeKey(key);
-  if (Object.hasOwn(namespace, lower)) return namespace[lower];
-  for (const [candidate, entry] of Object.entries(namespace)) {
-    if (normalizeKey(candidate) === lower) return entry;
-  }
-  return undefined;
-}
-
-/** Resolve a row id's basename (`cmd/deepseek/deepseek-v4-flash` → `deepseek-v4-flash`). */
-function basename(id: string): string {
-  const parts = id.split("/");
-  return parts[parts.length - 1] ?? "";
-}
-
-/** First path segment of the row id (`cmd/deepseek/...` → `cmd`). */
-function idPrefix(id: string): string {
-  const parts = id.split("/");
-  return parts[0] ?? "";
+  return rows.some((row) => !hasRates(row.pricing));
 }
 
 export function parsePricingTable(payload: unknown): PricingTable {
-  if (
-    typeof payload !== "object" ||
-    payload === null ||
-    Array.isArray(payload)
-  ) {
-    return {};
-  }
+  if (!isRecord(payload)) return {};
   const table: PricingTable = {};
-  for (const [namespace, models] of Object.entries(payload)) {
-    if (typeof models !== "object" || models === null || Array.isArray(models))
-      continue;
+  for (const [provider, models] of Object.entries(payload)) {
+    if (!isRecord(models)) continue;
     const parsed: Record<string, PricingEntry> = {};
     for (const [model, raw] of Object.entries(models)) {
-      if (typeof raw !== "object" || raw === null || Array.isArray(raw))
-        continue;
+      if (!isRecord(raw)) continue;
       const entry: PricingEntry = {};
       for (const field of [
         "input",
@@ -166,124 +32,43 @@ export function parsePricingTable(payload: unknown): PricingTable {
         "cached",
         "cache_creation",
       ] as const) {
-        const value = (raw as Record<string, unknown>)[field];
-        if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+        const value = raw[field];
+        if (typeof value === "number" && Number.isFinite(value) && value >= 0)
           entry[field] = value;
-        }
       }
-      if (Object.hasOwn(raw, "long_context")) {
-        entry.long_context = (raw as Record<string, unknown>).long_context;
-      }
-      if (hasUsableRates(entry)) parsed[normalizeKey(model)] = entry;
+      if (raw.long_context !== undefined) entry.long_context = raw.long_context;
+      if (hasRates(entry)) parsed[model.toLowerCase()] = entry;
     }
-    if (Object.keys(parsed).length > 0) table[normalizeKey(namespace)] = parsed;
+    if (Object.keys(parsed).length) table[provider.toLowerCase()] = parsed;
   }
   return table;
-}
-
-/** Resolve pricing for one catalog row against the merged table. */
-/**
- * Precomputed basename → entry index for the unambiguous-basename fallback.
- * `count` is the number of pricing namespaces containing that basename; only
- * `count === 1` entries are usable (a resold model must never inherit a rate
- * from a different reseller).
- */
-export type PricingBasenameIndex = Map<
-  string,
-  { count: number; entry: PricingEntry }
->;
-
-export function buildPricingBasenameIndex(
-  table: PricingTable,
-): PricingBasenameIndex {
-  const index: PricingBasenameIndex = new Map();
-  for (const [provider, namespace] of Object.entries(table)) {
-    if (isFlatRateProvider(provider)) continue;
-    for (const [key, entry] of Object.entries(namespace)) {
-      const hit = index.get(key);
-      if (hit) hit.count += 1;
-      else index.set(key, { count: 1, entry });
-    }
-  }
-  return index;
 }
 
 export function resolvePricing(
   row: OmniRouteModel,
   table: PricingTable,
-  basenameIndex?: PricingBasenameIndex,
 ): OmniRouteModel["pricing"] {
-  const ownedBy = row.owned_by?.trim().toLowerCase() ?? "";
-  const prefix = idPrefix(row.id).toLowerCase();
-
-  // Flat-rate providers are never per-token: short-circuit every resolution
-  // tier (exact, alias, and basename fallback) so a resold list price can't
-  // leak onto them. This also strips explicit catalog pricing on such rows:
-  // if /v1/models attaches metered rates to a subscription row, the flat-rate
-  // classification wins.
-  if (isFlatRateRow(row)) {
-    return undefined;
-  }
-
-  if (row.pricing && hasUsableRates(row.pricing)) return row.pricing;
-
-  const candidates: string[] = [];
-  if (ownedBy) candidates.push(ownedBy);
-  if (prefix) candidates.push(prefix);
-  for (const candidate of candidates) {
-    const exact = table[candidate];
-    if (exact) {
-      const entry =
-        findModel(exact, basename(row.id)) ?? findModel(exact, row.id);
-      if (entry) return toRowPricing(entry);
-    }
-    const aliased = NAMESPACE_ALIASES[candidate];
-    if (aliased) {
-      const namespace = table[aliased];
-      if (namespace) {
-        const entry =
-          findModel(namespace, basename(row.id)) ??
-          findModel(namespace, row.id);
-        if (entry) return toRowPricing(entry);
-      }
-    }
-  }
-
-  // Unambiguous basename fallback: only used when exactly one namespace prices it.
-  // With a prebuilt index this is O(1) per row instead of a scan of every
-  // namespace (measured 2.5s per refresh at 278 namespaces x ~11k entries);
-  // without one, fall back to the scan so direct callers stay correct.
-  const base = basename(row.id);
-  if (base) {
-    if (basenameIndex) {
-      const hit = basenameIndex.get(normalizeKey(base));
-      if (hit && hit.count === 1) return toRowPricing(hit.entry);
-    } else {
-      let found: PricingEntry | undefined;
-      let matches = 0;
-      for (const [provider, namespace] of Object.entries(table)) {
-        if (isFlatRateProvider(provider)) continue;
-        const entry = findModel(namespace, base);
-        if (entry) {
-          matches += 1;
-          found = entry;
-        }
-      }
-      if (matches === 1 && found) return toRowPricing(found);
-    }
-  }
-
-  return row.pricing;
+  if (hasRates(row.pricing)) return row.pricing;
+  const provider = row.owned_by?.trim().toLowerCase();
+  if (!provider || !Object.hasOwn(table, provider)) return row.pricing;
+  const models = table[provider];
+  // Keep the full provider-local ID, including any nested model namespace.
+  const model = (
+    row.root?.trim() || row.id.slice(row.id.indexOf("/") + 1)
+  ).toLowerCase();
+  return Object.hasOwn(models, model) ? models[model] : row.pricing;
 }
 
-/** Apply the pricing table to a catalog, leaving rows with explicit pricing untouched. */
 export function applyPricingTable(
   rows: readonly OmniRouteModel[],
   table: PricingTable,
 ): OmniRouteModel[] {
-  const basenameIndex = buildPricingBasenameIndex(table);
   return rows.map((row) => {
-    const resolved = resolvePricing(row, table, basenameIndex);
-    return resolved === row.pricing ? row : { ...row, pricing: resolved };
+    const pricing = resolvePricing(row, table);
+    return pricing === row.pricing ? row : { ...row, pricing };
   });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

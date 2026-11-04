@@ -20,42 +20,32 @@ function row(id: string, parent?: string): OmniRouteModel {
   } as OmniRouteModel;
 }
 
-describe("exact provider mirrors", () => {
-  it("drops a row whose basename matches a surviving parent under another namespace", () => {
-    const out = normalizeModels("omniroute", "http://x/v1", [
-      row("cmd/claude-opus-4-6"),
-      row("command-code/claude-opus-4-6", "cmd/claude-opus-4-6"),
-    ]);
-    assert.deepEqual(
-      out.map((model) => model.id),
-      ["cmd/claude-opus-4-6"],
+describe("catalog IDs", () => {
+  it("preserves distinct routing IDs regardless of suffix or parent", () => {
+    const ids = [
+      "vendor/model",
+      "vendor/model-low",
+      "vendor/model-max",
+      "vendor/model-none",
+      "vendor/model-ultra",
+      "other/model",
+      "no-think/vendor/model",
+      "auto",
+      "auto/custom",
+      "my-combo",
+    ];
+    const out = normalizeModels(
+      "omniroute",
+      "http://x/v1",
+      ids.map((id) => ({
+        ...row(id, "vendor/model"),
+        capabilities: {
+          reasoning: true,
+          effort_tiers: ["low", "max", "ultra"],
+        },
+      })),
     );
-  });
-
-  it("keeps the mirror when the parent row is absent", () => {
-    const out = normalizeModels("omniroute", "http://x/v1", [
-      row("combo/claude-opus-4-6", "cmd/claude-opus-4-6"),
-    ]);
-    assert.deepEqual(
-      out.map((model) => model.id),
-      ["combo/claude-opus-4-6"],
-    );
-  });
-
-  it("keeps rows in the same namespace as their parent", () => {
-    const out = normalizeModels("omniroute", "http://x/v1", [
-      row("cmd/claude-family"),
-      row("cmd/claude-opus-4-6", "cmd/claude-family"),
-    ]);
-    assert.equal(out.length, 2);
-  });
-
-  it("keeps rows whose parent has a different basename", () => {
-    const out = normalizeModels("omniroute", "http://x/v1", [
-      row("cmd/claude-opus-4-6"),
-      row("alias/opus", "cmd/claude-opus-4-6"),
-    ]);
-    assert.equal(out.length, 2);
+    assert.deepEqual(new Set(out.map((model) => model.id)), new Set(ids));
   });
 });
 
@@ -73,7 +63,13 @@ describe("gateway effort tiers", () => {
     ]);
     assert.deepEqual(
       out.map((model) => model.id),
-      ["orphan-ultra", "vendor/model", "vendor/model-max", "vendor/model-none"],
+      [
+        "orphan-ultra",
+        "vendor/model",
+        "vendor/model-max",
+        "vendor/model-none",
+        "vendor/model-ultra",
+      ],
     );
     assert.equal(
       out.find((model) => model.id === "vendor/model")?.thinkingLevelMap?.max,
@@ -81,8 +77,8 @@ describe("gateway effort tiers", () => {
     );
   });
 
-  it("does not invent adjustable levels for explicit empty or unknown tier lists", () => {
-    for (const effort_tiers of [[], ["future-tier"]]) {
+  it("does not invent adjustable levels for missing, empty or unknown tier lists", () => {
+    for (const effort_tiers of [undefined, [], ["future-tier"]]) {
       const [model] = normalizeModels("omniroute", "http://x/v1", [
         {
           ...row("vendor/model"),
@@ -102,7 +98,7 @@ describe("gateway effort tiers", () => {
     }
   });
 
-  it("keeps adjustable controls when a suffix has no advertised base alias", () => {
+  it("does not infer effort controls from ID suffixes", () => {
     const capabilities = { reasoning: true, effort_tiers: ["low", "ultra"] };
     const out = normalizeModels("omniroute", "http://x/v1", [
       { ...row("vendor/model"), capabilities },

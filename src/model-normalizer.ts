@@ -39,58 +39,6 @@ type Effort =
   | "max"
   | "ultra";
 
-// For reasoning models that advertise no effort tiers: low through xhigh are
-// accepted everywhere (xhigh gets down-shifted per provider), while raw `max`
-// and `minimal` are not canonical and 400 on some routes. Marking them null
-// makes pi clamp to a supported level instead of sending them.
-const DEFAULT_EFFORT_MAP = {
-  off: null,
-  minimal: null,
-  low: "low",
-  medium: "medium",
-  high: "high",
-  xhigh: "xhigh",
-  max: null,
-} as const;
-
-// Effort-suffixed rows (`<model>-low`, `-xhigh`, ...) are aliases the gateway
-// synthesizes for clients that cannot send reasoning_effort. pi picks effort
-// via thinking levels. Drop a variant only when the base can send that tier.
-const EFFORT_SUFFIX = /^(.*?)-(none|minimal|low|medium|high|xhigh|max|ultra)$/;
-
-function effortAlias(
-  row: OmniRouteModel,
-  byId: ReadonlyMap<string, OmniRouteModel>,
-): { base: OmniRouteModel; effort: Effort } | undefined {
-  const match = EFFORT_SUFFIX.exec(row.id);
-  if (!match) return undefined;
-  const base = byId.get(match[1]);
-  const effort = match[2] as Effort;
-  return base &&
-    isConversational(base) &&
-    parseEfforts(base.capabilities?.effort_tiers).includes(effort)
-    ? { base, effort }
-    : undefined;
-}
-
-// Rows whose id repeats their declared parent's basename under a different
-// namespace are provider mirrors (`command-code/claude-opus-4-6` ->
-// `cmd/claude-opus-4-6`). When the parent row survives, the mirror only adds
-// a duplicate picker entry and is dropped.
-
-function isExactProviderMirror(
-  id: string,
-  parent: string | null | undefined,
-  eligible: ReadonlySet<string>,
-): boolean {
-  if (!parent || !eligible.has(parent)) return false;
-  const separator = id.indexOf("/");
-  const parentSeparator = parent.indexOf("/");
-  if (separator <= 0 || parentSeparator <= 0) return false;
-  if (id.slice(0, separator) === parent.slice(0, parentSeparator)) return false;
-  return id.slice(separator + 1) === parent.slice(parentSeparator + 1);
-}
-
 /**
  * Build-time gateway options. Everything defaults off, so callers that omit
  * them (and every test) keep the conservative behavior.
@@ -112,30 +60,14 @@ export function normalizeModels(
   options: NormalizeOptions = {},
 ): readonly Model<"openai-completions">[] {
   const models: OmniRouteModel[] = [];
-  const byId = new Map<string, OmniRouteModel>();
-  for (const row of rows) if (!byId.has(row.id)) byId.set(row.id, row);
   const seen = new Set<string>();
   for (const row of rows) {
-    if (!isConversational(row)) continue;
-    // First id wins; a duplicate must not fail the whole refresh.
-    if (seen.has(row.id)) continue;
+    if (!isConversational(row) || seen.has(row.id)) continue;
     seen.add(row.id);
-    const alias = effortAlias(row, byId);
-    if (
-      alias &&
-      Object.values(
-        thinkingLevelMap(parseEfforts(alias.base.capabilities?.effort_tiers)),
-      ).some((effort) => effort === alias.effort)
-    )
-      continue;
     models.push(row);
   }
-  const eligible = new Set(models.map((model) => model.id));
   return models
-    .filter((model) => !isExactProviderMirror(model.id, model.parent, eligible))
-    .map((model) =>
-      toModel(providerId, baseUrl, model, options, !!effortAlias(model, byId)),
-    )
+    .map((model) => toModel(providerId, baseUrl, model, options))
     .sort((left, right) => left.id.localeCompare(right.id));
 }
 
@@ -179,22 +111,13 @@ function toModel(
   baseUrl: string,
   model: OmniRouteModel,
   options: NormalizeOptions,
-  fixedEffort: boolean,
 ): Model<"openai-completions"> {
   const efforts = parseEfforts(model.capabilities?.effort_tiers);
   const reasoning =
     model.capabilities?.reasoning === true ||
     model.capabilities?.thinking === true ||
     efforts.some((effort) => effort !== "none");
-  // Explicit client effort overrides generic gateway aliases, so fixed routes
-  // must not inherit the base model's adjustable controls.
-  const map = fixedEffort
-    ? thinkingLevelMap([])
-    : reasoning
-      ? Array.isArray(model.capabilities?.effort_tiers)
-        ? thinkingLevelMap(efforts)
-        : DEFAULT_EFFORT_MAP
-      : undefined;
+  const map = reasoning ? thinkingLevelMap(efforts) : undefined;
   const contextWindow =
     positive(model.context_length) ??
     positive(model.max_input_tokens) ??
@@ -225,23 +148,6 @@ function toModel(
   };
 }
 
-/**
- * OpenAI-compatibility overrides pi acts on per request.
- *
- * `x-session-id` (the `openrouter` session-affinity shape) is always sent.
- * OmniRoute reads it in `extractSessionAffinityKey` and
- * `extractExternalSessionId`, and uses it for sticky connection selection and
- * for `promptCacheAffinityEnabled` routing. Without it the gateway falls back
- * to hashing the first input message, so affinity survives neither compaction
- * nor any other rewrite of the head of the transcript. pi only emits the
- * header when its own session id is available, so keyless one-shot runs stay
- * header-free. `getCompat()` merges these two fields over its detected
- * defaults, so every other detected value is preserved.
- *
- * `supportsStrictMode` stays off unless explicitly requested: pi treats
- * strict sampling as an endpoint opt-in, and a gateway model id can be routed
- * to an upstream that rejects the `strict` tool field.
- */
 function compatFor(
   model: OmniRouteModel,
   options: NormalizeOptions,
@@ -274,10 +180,7 @@ function parseEfforts(value: unknown): Effort[] {
 function thinkingLevelMap(efforts: readonly Effort[]) {
   const available = new Set(efforts);
   return {
-    // Never send "none": some providers reject it even when they advertise it,
-    // and pi sends map.off on every no-effort request (title generation etc.).
-    // Omitting the field entirely works everywhere. See CONTEXT.md.
-    off: null,
+    off: available.has("none") ? "none" : null,
     minimal: available.has("minimal") ? "minimal" : null,
     low: available.has("low") ? "low" : null,
     medium: available.has("medium") ? "medium" : null,

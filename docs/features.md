@@ -14,16 +14,18 @@ The sole discovery dependency is authenticated `GET <baseUrl>/models?prefix=alia
 
 No management, OpenCode, or VS Code endpoint is required. Listing is not treated as proof that every route is callable.
 
+Catalog filtering belongs to the gateway. OmniRoute's `OMNIROUTE_DISABLE_THINKING_LEVEL_VARIANTS` setting can suppress generated effort variants for its clients.
+
 ## Model normalization
 
 - Model IDs are byte-for-byte catalog IDs. Bare combos are not prefixed or slugged.
 - Explicit embedding, image, video, audio, rerank, moderation, and music model types are omitted, as are explicit non-text output models.
-- For duplicate conversational IDs, the first row wins. Redundant effort aliases and exact provider mirrors are dropped only when the surviving base or parent can serve the same route.
-- Pi's `max` level sends `ultra` when the catalog advertises it. Separate `-max` and `-none` routes remain when the base cannot select those tiers. Proven retained aliases have fixed effort; neither stream API injects an effort that overrides the suffix. Explicit empty or unrecognized tier lists expose no adjustable levels; Pi clamps a requested level to `off`. Missing tier metadata retains the compatibility default.
+- For duplicate conversational IDs, the first row wins. Distinct IDs remain available, including suffix variants, provider mirrors, and combos.
+- Only advertised effort tiers become Pi controls. Pi max sends ultra when advertised; off sends none only when advertised. Missing, empty, or unknown-only tier lists expose no adjustable levels and leave effort to the gateway.
 - Reasoning is enabled only by explicit `capabilities.reasoning`, `capabilities.thinking`, or a recognized adjustable `capabilities.effort_tiers` value; `none` alone fails closed.
 - Vision is enabled only by image input or explicit vision/attachment capability.
 - Positive reported limits are used. Missing limits use Pi's compatibility defaults of 128,000 context and 16,384 output, with output capped to context.
-- Catalog prices use OmniRoute's numeric USD-per-million fields, including `long_context` tiers. Missing tier rates inherit base rates; invalid tiers leave flat prices intact. Missing prices may be enriched from `GET /api/pricing` by provider, a known provider alias, or an unambiguous basename. OpenCode Go, Muse Code, and other subscription routes stay at zero per-token cost, even without management access. Zen and legacy OpenCode routes never borrow Go prices. Other missing prices also map to zero because Pi requires numbers; zero does not prove a route is free. Fully priced or subscription-only catalogs skip the management request. Independent pricing failures keep the catalog usable; caller cancellation still stops publication.
+- Catalog prices use OmniRoute's numeric USD-per-million fields, including long-context tiers. Explicit prices are preserved for every provider. The optional management fallback matches only the catalog owner and full provider-local model ID. It does not classify subscriptions, guess provider aliases, or borrow another provider's prices. Missing rates map to zero because Pi requires numbers; zero does not establish that a route is free. Pricing failures do not discard a successful catalog; caller cancellation still stops publication.
 - Every model's display name carries its underlying provider (the catalog `owned_by`), with redundant `prefix/` and `Vendor:` segments stripped; models without a catalog name fall back to the routing ID.
 - Every model emits `compat: { sendSessionAffinityHeaders: true, sessionAffinityFormat: "openrouter" }`. That pair is the only pi-ai shape that produces `x-session-id`, the only header OmniRoute reads for session affinity; see [ADR 0003](./adr/0003-adopt-gateway-request-controls.md).
 - `OMNIROUTE_STRICT_TOOLS` additionally emits `compat.supportsStrictMode: true`, but only for rows whose catalog advertises `capabilities.structured_output`. Pi also requires each tool to request constrained sampling; an explicit tool opt-out stays in effect. Strict sampling is an endpoint opt-in in Pi, and one gateway model id can route to many upstreams, so it is off by default.

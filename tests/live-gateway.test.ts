@@ -83,8 +83,6 @@ it("carries the session id and an opted-in control to the gateway", {
 }, async () => {
   const connected = runtime ?? (await connectedRuntime());
   const models = connected.getModels("omniroute");
-  // Prefer a free routing alias so the probe costs nothing, then any
-  // zero-cost chat model, mirroring the other live tests.
   const pinned = process.env.OMNIROUTE_LIVE_MODEL;
   const model = pinned
     ? models.find((m) => m.id === pinned)

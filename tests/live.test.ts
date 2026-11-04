@@ -52,16 +52,8 @@ it("completes a bounded live request through Pi ModelRuntime", {
   timeout: 150_000,
 }, async () => {
   assert(runtime, "live catalog test must run first");
-  // Model IDs churn (providers retire models constantly), so only an
-  // explicit OMNIROUTE_LIVE_MODEL pins one. Otherwise resolve from the
-  // catalog just fetched, preferring gateway-managed routing aliases
-  // (`auto/*` always route to whatever is currently healthy) and falling
-  // back to any unpriced (flat-rate / subscription) chat model so the
-  // probe stays free.
   const models = runtime.getModels("omniroute");
   const pinned = process.env.OMNIROUTE_LIVE_MODEL;
-  // Free-designated auto aliases first, then any zero-cost model, then
-  // any auto alias, so the probe stays free even as specific models retire.
   const model = pinned
     ? models.find((candidate) => candidate.id === pinned)
     : (models.find(

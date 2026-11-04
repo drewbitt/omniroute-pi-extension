@@ -366,11 +366,6 @@ describe("OmniRoute provider", () => {
         ?.thinkingLevelMap?.high,
       "high",
     );
-    // "off" must omit reasoning_effort entirely for EVERY model, even ones
-    // advertising a `none` tier: live v3.8.50 measurement shows some
-    // providers reject explicit "none" despite advertising it as a tier
-    // (and some provider schemas reject it outright), and pi sends map.off
-    // on every no-effort request.
     assert.equal(
       provider.getModels().find((model) => model.id === "cx/gpt-5.6-sol")
         ?.thinkingLevelMap?.off,
@@ -379,7 +374,7 @@ describe("OmniRoute provider", () => {
     const deepseek = provider
       .getModels()
       .find((model) => model.id === "ds/deepseek-v4-flash");
-    assert.equal(deepseek?.thinkingLevelMap?.off, null);
+    assert.equal(deepseek?.thinkingLevelMap?.off, "none");
     assert.equal(deepseek?.thinkingLevelMap?.max, "max");
     const vision = provider
       .getModels()
@@ -494,21 +489,16 @@ describe("OmniRoute provider", () => {
     );
   });
 
-  it("drops effort-suffixed variants only when the base advertises the tier", async () => {
+  it("preserves every distinct effort-suffixed routing ID", async () => {
     const server = await fixture({
       payload: {
         data: [
-          // Base advertises low -> `-low` variant is redundant and dropped.
           row("vendor/model", {
             capabilities: { reasoning: true, effort_tiers: ["low", "high"] },
           }),
           row("vendor/model-low"),
-          // Base does not advertise xhigh -> variant kept (only way to reach it).
           row("vendor/model-xhigh"),
-          // Orphan: no `vendor/other` base row -> kept.
           row("vendor/other-high"),
-          // A real model that merely ends in a tier-like token, no base row:
-          // kept.
           row("solo/high-only"),
         ],
       },
@@ -521,15 +511,13 @@ describe("OmniRoute provider", () => {
     assert.deepEqual(ids(provider), [
       "solo/high-only",
       "vendor/model",
+      "vendor/model-low",
       "vendor/model-xhigh",
       "vendor/other-high",
     ]);
   });
 
-  it("gives tier-less reasoning models a conservative default effort map", async () => {
-    // Without a map, pi forwards the raw selected level; live checks show raw
-    // `max` 400s on routes without a native max tier and `minimal` is not
-    // canonical, while low/medium/high/xhigh are accepted everywhere.
+  it("leaves effort selection to the gateway when tiers are missing", async () => {
     const server = await fixture({
       payload: {
         data: [row("bare/reasoner", { capabilities: { reasoning: true } })],
@@ -543,10 +531,10 @@ describe("OmniRoute provider", () => {
     assert.deepEqual(map, {
       off: null,
       minimal: null,
-      low: "low",
-      medium: "medium",
-      high: "high",
-      xhigh: "xhigh",
+      low: null,
+      medium: null,
+      high: null,
+      xhigh: null,
       max: null,
     });
   });

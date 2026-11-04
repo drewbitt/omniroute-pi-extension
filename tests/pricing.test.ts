@@ -6,7 +6,6 @@ import { createOmniRouteProvider } from "../index.ts";
 import { BASE_URL_ENV, fetchPricingTable } from "../src/gateway-catalog.ts";
 import {
   applyPricingTable,
-  type PricingTable,
   parsePricingTable,
   resolvePricing,
 } from "../src/pricing-merge.ts";
@@ -102,6 +101,61 @@ function refreshHarness(options: { credential?: ApiKeyCredential }) {
 }
 
 describe("pricing merge", () => {
+  it("matches the catalog owner and full model ID without provider or basename guesses", () => {
+    const table = parsePricingTable({
+      openrouter: {
+        "vendor/model": { input: 1, output: 2 },
+        model: { input: 90 },
+      },
+      "opencode-go": { model: { input: 99, output: 99 } },
+      deepseek: { model: { input: 7 } },
+    });
+    assert.deepEqual(
+      resolvePricing({ id: "or/vendor/model", owned_by: "openrouter" }, table),
+      { input: 1, output: 2 },
+    );
+    assert.deepEqual(
+      resolvePricing(
+        { id: "public-name", owned_by: "openrouter", root: "vendor/model" },
+        table,
+      ),
+      { input: 1, output: 2 },
+    );
+    for (const row of [
+      { id: "unknown/vendor/model", owned_by: "unknown" },
+      { id: "opencode-zen/model", owned_by: "opencode-zen" },
+      { id: "ds/model", owned_by: "ds" },
+      { id: "openrouter/vendor/model" },
+    ])
+      assert.equal(resolvePricing(row, table), undefined);
+    assert.deepEqual(
+      resolvePricing(
+        { id: "opencode-go/model", owned_by: "opencode-go" },
+        table,
+      ),
+      { input: 99, output: 99 },
+    );
+  });
+
+  it("preserves explicit prices for every provider, including zero", () => {
+    for (const owned_by of [
+      "opencode-go",
+      "muse-code",
+      "command-code",
+      "openrouter",
+    ]) {
+      for (const input of [0, 3]) {
+        const pricing = { input, output: 7 };
+        const row = { id: `${owned_by}/model`, owned_by, pricing };
+        assert.equal(applyPricingTable([row], {})[0], row);
+        assert.equal(
+          resolvePricing(row, { [owned_by]: { model: { input: 99 } } }),
+          pricing,
+        );
+      }
+    }
+  });
+
   it("parses a nested /api/pricing payload", () => {
     const table = parsePricingTable({
       cc: {
@@ -146,59 +200,6 @@ describe("pricing merge", () => {
         negative: { output: 1 },
       },
     });
-  });
-
-  it("resolves exact provider match first", () => {
-    const table: PricingTable = {
-      opencode: { "deepseek-v4-flash": { input: 0.14, output: 0.28 } },
-    };
-    const rowWithProvider = {
-      id: "oc/deepseek-v4-flash",
-      owned_by: "opencode",
-    };
-    assert.deepEqual(resolvePricing(rowWithProvider, table), {
-      input: 0.14,
-      output: 0.28,
-      cached: undefined,
-      cache_creation: undefined,
-    });
-  });
-
-  it("resolves provider aliases without borrowing subscription prices", () => {
-    const table: PricingTable = {
-      deepseek: { "deepseek-v4-flash": { input: 0.14, output: 0.28 } },
-    };
-    const row = { id: "ds/deepseek-v4-flash", owned_by: "ds" };
-    assert.deepEqual(resolvePricing(row, table), {
-      input: 0.14,
-      output: 0.28,
-      cached: undefined,
-      cache_creation: undefined,
-    });
-  });
-
-  it("separates OpenCode Go subscriptions from metered Zen and legacy rows", () => {
-    const table: PricingTable = {
-      "opencode-go": { model: { input: 9, output: 18 } },
-    };
-    for (const provider of ["opencode-go", "muse-code"]) {
-      for (const pricing of [undefined, { input: 9, output: 18 }]) {
-        const rows = [{ id: `${provider}/model`, owned_by: provider, pricing }];
-        assert.equal(applyPricingTable(rows, table)[0]?.pricing, undefined);
-        assert.equal(applyPricingTable(rows, {})[0]?.pricing, undefined);
-      }
-    }
-    for (const provider of ["opencode-zen", "opencode", "oc"]) {
-      assert.equal(
-        resolvePricing({ id: `${provider}/model` }, table),
-        undefined,
-      );
-      const pricing = { input: 1, output: 2 };
-      assert.equal(
-        resolvePricing({ id: `${provider}/model`, pricing }, table),
-        pricing,
-      );
-    }
   });
 
   it("soft-fails pricing timeouts without discarding a successfully fetched catalog", async (t) => {
@@ -283,111 +284,7 @@ describe("pricing merge", () => {
     assert.deepEqual(
       provider.getModels().find((model) => model.id === "opencode-go/model")
         ?.cost,
-      { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    );
-  });
-
-  it("leaves flat-rate providers unpriced (coding plan, web session, Command Code)", () => {
-    const table: PricingTable = {
-      cc: { "claude-sonnet-4-6": { input: 3, output: 15 } },
-      deepseek: { "deepseek-v4-flash": { input: 0.14, output: 0.28 } },
-    };
-    // Coding plan (subscription)
-    assert.equal(
-      resolvePricing({ id: "glm/glm-4.7", owned_by: "glm" }, table),
-      undefined,
-    );
-    // Web-session provider (subscription / free tier)
-    assert.equal(
-      resolvePricing(
-        { id: "deepseek-web/deepseek-v4-flash", owned_by: "deepseek-web" },
-        table,
-      ),
-      undefined,
-    );
-    // Command Code: built-in provider and custom connection
-    assert.equal(
-      resolvePricing(
-        { id: "cmd/claude-sonnet-4-6", owned_by: "command-code" },
-        table,
-      ),
-      undefined,
-    );
-    assert.equal(
-      resolvePricing(
-        { id: "cc-provider/claude-sonnet-4-6", owned_by: "cc-provider" },
-        table,
-      ),
-      undefined,
-    );
-    // Claude Code plan (upstream #10773): OAuth id and its `cc` alias
-    assert.equal(
-      resolvePricing(
-        { id: "claude/claude-sonnet-4-6", owned_by: "claude" },
-        table,
-      ),
-      undefined,
-    );
-    assert.equal(
-      resolvePricing({ id: "cc/claude-sonnet-4-6", owned_by: "cc" }, table),
-      undefined,
-    );
-    // Explicit catalog pricing on a flat-rate row is stripped: the flat-rate
-    // classification wins over metered rates the catalog may attach.
-    assert.equal(
-      resolvePricing(
-        {
-          id: "cmd/claude-sonnet-4-6",
-          owned_by: "command-code",
-          pricing: { input: 3, output: 15 },
-        },
-        table,
-      ),
-      undefined,
-    );
-  });
-
-  it("keeps explicit pricing untouched", () => {
-    const table: PricingTable = {
-      openrouter: { "deepseek-v4-flash": { input: 0.06426, output: 0.12852 } },
-    };
-    const row = {
-      id: "openrouter/deepseek/deepseek-v4-flash",
-      owned_by: "openrouter",
-      pricing: { input: 9, output: 9 },
-    };
-    assert.deepEqual(resolvePricing(row, table), { input: 9, output: 9 });
-  });
-
-  it("leaves ambiguous basenames unpriced", () => {
-    const table: PricingTable = {
-      a: { "deepseek-v4-flash": { input: 1, output: 2 } },
-      b: { "deepseek-v4-flash": { input: 3, output: 4 } },
-    };
-    const row = {
-      id: "unknown/deepseek/deepseek-v4-flash",
-      owned_by: "unknown",
-    };
-    // No matching namespace and an ambiguous basename → stays unpriced.
-    assert.equal(resolvePricing(row, table), undefined);
-    assert.equal(applyPricingTable([row], table)[0]?.pricing, undefined);
-  });
-
-  it("uses basename when exactly one namespace prices it", () => {
-    const table: PricingTable = {
-      only: { "some-model": { input: 0.5, output: 1 } },
-      "opencode-go": { "some-model": { input: 99, output: 99 } },
-    };
-    const row = { id: "unknown/prefix/some-model", owned_by: "unknown" };
-    assert.deepEqual(resolvePricing(row, table), {
-      input: 0.5,
-      output: 1,
-      cached: undefined,
-      cache_creation: undefined,
-    });
-    assert.deepEqual(
-      applyPricingTable([row], table)[0]?.pricing,
-      resolvePricing(row, table),
+      { input: 99, output: 99, cacheRead: 0, cacheWrite: 0 },
     );
   });
 
@@ -420,11 +317,13 @@ describe("pricing merge", () => {
             owned_by: "openrouter",
             pricing: { input: 0.06426, output: 0.12852, cached: 0.012852 },
           }),
-          row("bare/model"),
+          row("bare/model", { owned_by: "bare" }),
         ],
       },
       pricing: {
-        cc: { "claude-sonnet-4-6": { input: 3, output: 15, cached: 0.3 } },
+        "command-code": {
+          "claude-sonnet-4-6": { input: 3, output: 15, cached: 0.3 },
+        },
         openrouter: { "deepseek-v4-flash": { input: 0.5, output: 1 } },
         bare: {
           model: {
@@ -441,12 +340,11 @@ describe("pricing merge", () => {
     );
 
     const models = provider.getModels();
-    // Command Code is subscription: `cc` (Claude Code) rates must NOT leak in
     const cc = models.find((m) => m.id === "cmd/claude-sonnet-4-6");
     assert.deepEqual(cc?.cost, {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
+      input: 3,
+      output: 15,
+      cacheRead: 0.3,
       cacheWrite: 0,
     });
     // explicit catalog pricing wins over /api/pricing
