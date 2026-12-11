@@ -1,7 +1,7 @@
 # OmniRoute for Pi
 
 [![CI](https://github.com/drewbitt/omniroute-pi-extension/actions/workflows/ci.yml/badge.svg)](https://github.com/drewbitt/omniroute-pi-extension/actions/workflows/ci.yml)
-![Pi](https://img.shields.io/badge/pi-1.5.x-blue)
+![Pi](https://img.shields.io/badge/pi-1.9.x-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 
 Use models from an [OmniRoute](https://github.com/cheaper-inference/OmniRoute) gateway in [Pi](https://pi.dev). The extension loads the gateway's live model catalog and sends requests through Pi's built-in OpenAI Chat Completions transport.

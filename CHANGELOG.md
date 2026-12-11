@@ -2,7 +2,7 @@
 
 ## [0.5.0] - 2026-11-03
 
-Tested with Pi 1.5. Run `/omni sync` after upgrading.
+Tested with Pi 1.5, re-verified against Pi 1.9.1 (dev pins bumped; no behavior change). Run `/omni sync` after upgrading.
 
 - Keep every distinct chat-model ID, including aliases and combos.
 - Use advertised reasoning tiers, including ultra through Pi's max setting. Leave unknown tiers to the gateway.
