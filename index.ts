@@ -287,6 +287,12 @@ export function createOmniRouteProvider(): Provider<"openai-completions"> {
 // Anything else keeps the footer clear.
 type StatusContext = Pick<ExtensionCommandContext, "modelRegistry" | "ui">;
 
+function statusPrefix(count: number): string {
+  return count > 0
+    ? `${PROVIDER_NAME}: ${count.toLocaleString()}`
+    : PROVIDER_NAME;
+}
+
 function setStatus(ctx: StatusContext, providerId: string | undefined): void {
   const count =
     ctx.modelRegistry.getProvider(PROVIDER_ID)?.getModels().length ?? 0;
@@ -294,7 +300,7 @@ function setStatus(ctx: StatusContext, providerId: string | undefined): void {
     ctx.ui.setStatus(PROVIDER_ID, undefined);
     return;
   }
-  ctx.ui.setStatus(PROVIDER_ID, `${PROVIDER_NAME}: ${count.toLocaleString()}`);
+  ctx.ui.setStatus(PROVIDER_ID, statusPrefix(count));
 }
 
 const RESPONSE_HEADER_MODEL = "x-omniroute-model";
@@ -328,10 +334,8 @@ export function formatServedRouteStatus(
   if (!servedModel || !requestedId || servedModel === requestedId)
     return undefined;
   const upstream = responseHeader(headers, RESPONSE_HEADER_PROVIDER);
-  const prefix =
-    count > 0 ? `${PROVIDER_NAME}: ${count.toLocaleString()}` : PROVIDER_NAME;
   const via = upstream ? ` (${upstream})` : "";
-  return `${prefix} · ${requestedId} → ${servedModel}${via}`;
+  return `${statusPrefix(count)} · ${requestedId} → ${servedModel}${via}`;
 }
 
 async function showStatus(ctx: ExtensionCommandContext): Promise<void> {
