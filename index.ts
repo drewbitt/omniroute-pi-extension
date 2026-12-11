@@ -46,11 +46,12 @@ const PROVIDER_API = "openai-completions" as const;
  * to absent, so an unconfigured user sends exactly the bytes they send today.
  * `x-omniroute-no-memory` drops the gateway's memory + skills injection (it
  * costs tokens per call and duplicates what pi already provides), and
- * `x-omniroute-compression` overrides the prompt-compression plan. The gateway
+ * `x-omniroute-no-log` withholds call-log bodies and summaries for that request, while `x-omniroute-compression` overrides the prompt-compression plan. The gateway
  * echoes the applied plan back as `X-OmniRoute-Compression`.
  */
 const NO_MEMORY_ENV = "OMNIROUTE_NO_MEMORY";
 const NO_CACHE_ENV = "OMNIROUTE_NO_CACHE";
+const NO_LOG_ENV = "OMNIROUTE_NO_LOG";
 const COMPRESSION_ENV = "OMNIROUTE_COMPRESSION";
 const STRICT_TOOLS_ENV = "OMNIROUTE_STRICT_TOOLS";
 
@@ -76,6 +77,7 @@ function gatewayRequestHeaders(
     entries.push(["x-omniroute-no-memory", "true"]);
   if (enabled(env[NO_CACHE_ENV]))
     entries.push(["X-OmniRoute-No-Cache", "true"]);
+  if (enabled(env[NO_LOG_ENV])) entries.push(["x-omniroute-no-log", "true"]);
   if (plan && COMPRESSION_PLAN.test(plan))
     entries.push(["x-omniroute-compression", plan]);
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;

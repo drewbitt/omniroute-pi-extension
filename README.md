@@ -51,6 +51,7 @@ These are optional, read from the environment on every request, and off by defau
 | `OMNIROUTE_NO_MEMORY` | Skip OmniRoute's memory + skills injection, which costs tokens on every call and duplicates what Pi already provides |
 | `OMNIROUTE_COMPRESSION` | Override OmniRoute's prompt-compression plan: `off`, `default`, `engine:<id>`, or a combo id |
 | `OMNIROUTE_NO_CACHE` | Bypass OmniRoute's response cache |
+| `OMNIROUTE_NO_LOG` | Ask OmniRoute to omit request/response bodies and summaries from call logs for this request; metadata is still recorded, and memory/cache controls are independent. Requires OmniRoute 3.8.55+ |
 | `OMNIROUTE_STRICT_TOOLS` | Allow strict tool schemas for tools that request them on supported models; run `/omni sync` after changing it |
 
 OmniRoute reports the plan it applied in the `X-OmniRoute-Compression` response header, so `/omni`-side behavior is verifiable from a response. Session affinity needs no configuration: Pi's session id is always sent as `x-session-id`.

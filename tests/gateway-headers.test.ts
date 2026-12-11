@@ -18,6 +18,7 @@ const headers: Array<http.IncomingHttpHeaders> = [];
 const OPT_IN_VARS = [
   "OMNIROUTE_NO_MEMORY",
   "OMNIROUTE_NO_CACHE",
+  "OMNIROUTE_NO_LOG",
   "OMNIROUTE_COMPRESSION",
 ] as const;
 
@@ -107,6 +108,7 @@ it("sends no gateway control headers when nothing is opted in", async () => {
     const sent = await request();
     assert.equal(sent["x-omniroute-no-memory"], undefined);
     assert.equal(sent["x-omniroute-no-cache"], undefined);
+    assert.equal(sent["x-omniroute-no-log"], undefined);
     assert.equal(sent["x-omniroute-compression"], undefined);
   });
 });
@@ -116,12 +118,14 @@ it("maps each opted-in variable onto its documented gateway header", async () =>
     {
       OMNIROUTE_NO_MEMORY: "1",
       OMNIROUTE_NO_CACHE: "true",
+      OMNIROUTE_NO_LOG: "true",
       OMNIROUTE_COMPRESSION: "engine:rtk",
     },
     async () => {
       const sent = await request();
       assert.equal(sent["x-omniroute-no-memory"], "true");
       assert.equal(sent["x-omniroute-no-cache"], "true");
+      assert.equal(sent["x-omniroute-no-log"], "true");
       assert.equal(sent["x-omniroute-compression"], "engine:rtk");
     },
   );

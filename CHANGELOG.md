@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Add optional `OMNIROUTE_NO_LOG` gateway control for OmniRoute 3.8.55+. It sends `x-omniroute-no-log: true` for opted-in requests; call-log bodies and summaries are withheld, while metadata remains recorded and memory/cache controls stay independent.
+
 ## [0.5.0] - 2026-11-03
 
 Tested with Pi 1.5, re-verified against Pi 1.9.1 (dev pins bumped; no behavior change). Run `/omni sync` after upgrading.
