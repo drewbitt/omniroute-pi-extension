@@ -12,6 +12,7 @@ Use models from an [OmniRoute](https://github.com/cheaper-inference/OmniRoute) g
 - Estimated token costs on every turn, including advertised long-context rates.
 - Reasoning effort follows the gateway's advertised tiers.
 - Session affinity sent to the gateway as `x-session-id`, so sticky routing and prompt-cache affinity survive compaction instead of falling back to a hash of the first message.
+- Combo failover is visible in the footer: after a routed response, Pi shows the selected route and the model/provider OmniRoute actually served, using gateway response headers rather than log polling.
 - Optional per-request gateway controls (memory/skills injection, prompt compression, response cache, strict tool schemas) that default to off and need no config file.
 - A failed sync keeps your current model list, and cached catalogs stay available offline for subagents.
 

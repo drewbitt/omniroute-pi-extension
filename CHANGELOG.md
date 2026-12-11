@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Show the actual served model/provider in the OmniRoute footer after combo routing or failover, using OmniRoute response headers and Pi's `after_provider_response` event. This avoids log polling, admin APIs, direct database access, and extra local state.
+
 ## [0.6.0] - 2026-12-10
 
 Tested with Pi 1.9.1 and OmniRoute 3.8.56. Run `/omni sync` after upgrading.

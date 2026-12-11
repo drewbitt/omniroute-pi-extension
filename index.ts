@@ -297,6 +297,43 @@ function setStatus(ctx: StatusContext, providerId: string | undefined): void {
   ctx.ui.setStatus(PROVIDER_ID, `${PROVIDER_NAME}: ${count.toLocaleString()}`);
 }
 
+const RESPONSE_HEADER_MODEL = "x-omniroute-model";
+const RESPONSE_HEADER_PROVIDER = "x-omniroute-provider";
+
+export function responseHeader(
+  headers: Record<string, unknown> | undefined,
+  name: string,
+): string | undefined {
+  if (!headers) return undefined;
+  const wanted = name.toLowerCase();
+  for (const [key, raw] of Object.entries(headers)) {
+    if (key.toLowerCase() !== wanted) continue;
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (typeof item === "string" && item.trim()) return item.trim();
+      }
+    } else if (typeof raw === "string" && raw.trim()) {
+      return raw.trim();
+    }
+  }
+  return undefined;
+}
+
+export function formatServedRouteStatus(
+  count: number,
+  requestedId: string | undefined,
+  headers: Record<string, unknown> | undefined,
+): string | undefined {
+  const servedModel = responseHeader(headers, RESPONSE_HEADER_MODEL);
+  if (!servedModel || !requestedId || servedModel === requestedId)
+    return undefined;
+  const upstream = responseHeader(headers, RESPONSE_HEADER_PROVIDER);
+  const prefix =
+    count > 0 ? `${PROVIDER_NAME}: ${count.toLocaleString()}` : PROVIDER_NAME;
+  const via = upstream ? ` (${upstream})` : "";
+  return `${prefix} · ${requestedId} → ${servedModel}${via}`;
+}
+
 async function showStatus(ctx: ExtensionCommandContext): Promise<void> {
   const auth = await ctx.modelRegistry.getProviderAuth(PROVIDER_ID);
   const count =
@@ -391,6 +428,18 @@ export default function omniRouteExtension(pi: ExtensionAPI): void {
   });
   pi.on("model_select", (event, ctx) => {
     setStatus(ctx, event.model.provider);
+  });
+  pi.on("after_provider_response", (event, ctx) => {
+    if (ctx.model?.provider !== PROVIDER_ID) return;
+    if (
+      typeof event.status === "number" &&
+      (event.status < 200 || event.status >= 300)
+    )
+      return;
+    const count =
+      ctx.modelRegistry.getProvider(PROVIDER_ID)?.getModels().length ?? 0;
+    const status = formatServedRouteStatus(count, ctx.model?.id, event.headers);
+    if (status) ctx.ui.setStatus(PROVIDER_ID, status);
   });
   pi.registerCommand("omni", {
     description: "Show OmniRoute status or refresh its model catalog",
